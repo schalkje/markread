@@ -65,3 +65,5 @@ certificate-info.txt
 
 # dobby progress ledgers (local resume state)
 .dobby/evidence/
+.claude/worktrees/
+.claude/settings.local.json

@@ -39,6 +39,10 @@ compression: maximum  # LZMA compression for <100MB target
 
 asar: true  # Bundle app source
 
+# Local worktrees live in .claude/worktrees; keep them out of the installer
+files:
+  - "!.claude{,/**/*}"
+
 extraResources:
   - from: "assets/markread-icon.png"
     to: "assets/markread-icon.png"
