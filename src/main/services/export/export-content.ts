@@ -46,18 +46,44 @@ function possibleFiles(src: string, source: ImageSource): string[] {
   return [decodeLinkPath(src), src].map((name) => path.resolve(path.dirname(source.documentPath), name));
 }
 
-/** The file of an image as a data: address, or null when there is none to read */
-export async function readImage(src: string, source: ImageSource): Promise<string | null> {
-  for (const file of possibleFiles(src, source)) {
-    try {
-      if ((await fs.stat(file)).size > MAX_IMAGE_SIZE) continue;
-      const mime = MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-      return `data:${mime};base64,${(await fs.readFile(file)).toString('base64')}`;
-    } catch {
-      // Not there or not readable: the page does not show it, which FIND_MISSING_SCRIPT reports
-    }
+async function readAsData(file: string): Promise<string | null> {
+  try {
+    if ((await fs.stat(file)).size > MAX_IMAGE_SIZE) return null;
+    const mime = MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+    return `data:${mime};base64,${(await fs.readFile(file)).toString('base64')}`;
+  } catch {
+    return null; // Not there or not readable: the page does not show it, which FIND_MISSING_SCRIPT reports
   }
-  return null;
+}
+
+/** Reads the files of the images of one export */
+export class ImageReader {
+  /** Computers in the network that did not answer: they are not asked again for every image */
+  private silentHosts = new Set<string>();
+
+  constructor(private timeout = 10000, private readFile = readAsData) {}
+
+  /** The file of an image as a data: address, or null when there is none to read */
+  async read(src: string, source: ImageSource): Promise<string | null> {
+    for (const file of new Set(possibleFiles(src, source))) {
+      const host = /^[\\/]{2}([^\\/]+)/.exec(file)?.[1].toLowerCase();
+      const data = host ? await this.readFromHost(file, host) : await this.readFile(file);
+      if (data) return data;
+    }
+    return null;
+  }
+
+  private async readFromHost(file: string, host: string): Promise<string | null> {
+    if (this.silentHosts.has(host)) return null;
+    let timer: NodeJS.Timeout | undefined;
+    const silence = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        this.silentHosts.add(host);
+        resolve(null);
+      }, this.timeout);
+    });
+    return Promise.race([this.readFile(file), silence]).finally(() => clearTimeout(timer));
+  }
 }
 
 /** An image in the page: `document` is the number of its section, or null without sections */
@@ -77,24 +103,27 @@ export const REMOVE_NAMES_SCRIPT = `
   }`;
 
 /**
- * Functions for the scripts below. An element belongs to the last section that starts
- * before it: a loose closing tag in a document can end its section early.
+ * For the scripts below. An element belongs to the last section that starts before it: a
+ * loose closing tag in a document can end its section early.
  */
-const PAGE_FUNCTIONS = `
-  const isLoaded = () => document.readyState === 'complete';
+const FIND_IN_DOCUMENTS = `
   const findInDocuments = (selector) => {
-    const sections = '.document-section[id^="doc-"]';
     const found = [];
     let current = null;
-    for (const element of document.querySelectorAll(sections + ',' + selector)) {
-      if (element.matches(sections)) current = Number(element.id.replace('doc-', ''));
-      else found.push({ element, document: current });
+    for (const element of document.querySelectorAll('.document-section,' + selector)) {
+      const section = window.exportSections.indexOf(element);
+      if (section >= 0) current = section;
+      else if (element.matches(selector)) found.push({ element, document: current });
     }
     return found;
   };`;
 
-/** Runs in the page, and gives a `PageImage[]`. The page keeps the list for the scripts below. */
-export const LIST_IMAGES_SCRIPT = `(() => {${REMOVE_NAMES_SCRIPT}${PAGE_FUNCTIONS}
+/**
+ * Runs in the page, and gives a `PageImage[]`. The page keeps the sections and the images for
+ * FIND_MISSING_SCRIPT. The sections of the export have this mark, which no document can know.
+ */
+export const listImagesScript = (sectionMark: string) => `(() => {${REMOVE_NAMES_SCRIPT}
+  window.exportSections = [...document.querySelectorAll('[data-export-section="${sectionMark}"]')];${FIND_IN_DOCUMENTS}
   window.exportImages = findInDocuments('img')
     .map(({ element, document }) => ({
       image: element,
@@ -123,7 +152,8 @@ export interface MissingItem {
  * image that is missing, damaged or cannot be downloaded alike. It waits for images until
  * none has finished loading for ten seconds, and then gives up on the others.
  */
-export const FIND_MISSING_SCRIPT = `(async () => {${PAGE_FUNCTIONS}
+export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
+  const isLoaded = () => document.readyState === 'complete';
   const images = window.exportImages;
   images.forEach(({ image }) => { image.loading = 'eager'; });
   // The page itself counts too: it is loaded when the images in its styles are
@@ -144,11 +174,22 @@ export const FIND_MISSING_SCRIPT = `(async () => {${PAGE_FUNCTIONS}
   }
   if (loading > 0) window.stop();
 
+  // Files of this computer in a style or a drawing: the page may not load them
+  findInDocuments('[style*="url("], image').forEach(({ element, document }) => {
+    const addresses = element.matches('image')
+      ? [new URL(element.href.baseVal, element.baseURI).href]
+      : [...getComputedStyle(element).backgroundImage.matchAll(/url\\("([^"]*)"\\)/g)].map((match) => match[1]);
+    addresses.filter((address) => address.startsWith('file:')).forEach((address) => {
+      missing.push({ kind: 'image', src: address.split('/').pop(), document });
+    });
+  });
+
   // The export draws its diagrams in pre.mermaid; a page without a file has those of the viewer
   const counts = new Map();
   findInDocuments('pre.mermaid, .mermaid-diagram').forEach(({ element, document }) => {
     counts.set(document, (counts.get(document) ?? 0) + 1);
-    const drawing = element.querySelector('svg');
+    // Deeper in pre.mermaid is a drawing that was not finished
+    const drawing = element.querySelector(element.matches('pre') ? ':scope > svg' : 'svg');
     if (!drawing || drawing.getAttribute('aria-roledescription') === 'error' || element.querySelector('.mermaid-error')) {
       missing.push({ kind: 'diagram', src: 'Diagram ' + counts.get(document), document });
     }

@@ -11,7 +11,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import MarkdownIt from 'markdown-it';
-import { readImage, setImageScript, toWarnings } from '../../../src/main/services/export/export-content';
+import { ImageReader, setImageScript, type ImageSource, toWarnings } from '../../../src/main/services/export/export-content';
 import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
 
 const md = new MarkdownIt({ html: true, linkify: true, typographer: true });
@@ -24,6 +24,7 @@ let source: { documentPath: string };
 const data = (content: string, mime = 'image/png') => `data:${mime};base64,${Buffer.from(content).toString('base64')}`;
 /** The address markdown-it gives an image */
 const srcOf = (markdown: string) => md.parseInline(markdown, {})[0].children![0].attrGet('src')!;
+const readImage = (src: string, from: ImageSource) => new ImageReader().read(src, from);
 const read = (markdown: string) => readImage(srcOf(markdown), source);
 const slashes = (file: string) => file.replace(/\\/g, '/');
 
@@ -45,7 +46,7 @@ afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe('readImage', () => {
+describe('ImageReader', () => {
   it.each(NAMES)('reads %s, written with encoding and between angle brackets', async (name) => {
     expect(await read(`![](${encodeURIComponent(name).replace(/\(/g, '%28').replace(/\)/g, '%29')})`)).toBe(data(name));
     expect(await read(`![](<${name.replace(/%/g, '%25')}>)`)).toBe(data(name));
@@ -96,6 +97,22 @@ describe('readImage', () => {
     for (const src of [toMdFileUrl(file), toMdFileUrl(file).replace('mdfile:', 'file:'), file, 'plain.png']) {
       expect(await readImage(src, 'repository')).toBeNull();
     }
+  });
+});
+
+describe('ImageReader with a computer in the network that does not answer', () => {
+  it.runIf(process.platform === 'win32')('waits for that computer once, and reads the other files', async () => {
+    const asked: string[] = [];
+    const reader = new ImageReader(50, (file) => {
+      asked.push(file);
+      return file.startsWith('\\\\silent') ? new Promise(() => { /* never answers */ }) : Promise.resolve('data:');
+    });
+    const from = { documentPath: 'C:\\docs\\doc.md' };
+    expect(await reader.read('//silent/badge/1.svg', from)).toBeNull();
+    expect(await reader.read('//SILENT/badge/2%20b.svg', from)).toBeNull();
+    expect(await reader.read('//nas/share/a.png', from)).toBe('data:');
+    expect(await reader.read('a.png', from)).toBe('data:');
+    expect(asked).toEqual(['\\\\silent\\badge\\1.svg', '\\\\nas\\share\\a.png', 'C:\\docs\\a.png']);
   });
 });
 

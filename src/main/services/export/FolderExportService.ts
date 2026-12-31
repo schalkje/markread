@@ -362,7 +362,7 @@ export class FolderExportService extends EventEmitter {
       await loadExportPage(pdfWindow, tempHtmlPath, (index) => {
         const file = index === null ? undefined : renderedFiles[index];
         return isRepositoryExport || !file ? 'repository' : { documentPath: file.path };
-      });
+      }, job.id);
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
@@ -592,7 +592,7 @@ export class FolderExportService extends EventEmitter {
       // Hidden window for PDF rendering
       pdfWindow = createExportWindow();
 
-      await loadExportPage(pdfWindow, tempHtmlPath, () => ({ documentPath: filePath }));
+      await loadExportPage(pdfWindow, tempHtmlPath, () => ({ documentPath: filePath }), job.id);
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
@@ -1121,7 +1121,7 @@ export class FolderExportService extends EventEmitter {
       const anchor = `doc-${index}`;
 
       documentSections.push(`
-        <div class="document-section" id="${anchor}">
+        <div class="document-section" id="${anchor}" data-export-section="${jobId}">
           <div class="document-header">
             <h1 class="document-title">${this.escapeHtml(file.title)}</h1>
             <p class="document-path">${this.escapeHtml(file.relativePath)}</p>

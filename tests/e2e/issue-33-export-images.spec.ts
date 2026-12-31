@@ -220,11 +220,13 @@ async function serverAnswers(image: Buffer | null): Promise<void> {
 test('a document cannot get a file of this computer into the page itself, or run a script in it', async () => {
   const address = `file:///${encodeURI(path.join(docs, 'private.png').replace(/\\/g, '/'))}`;
   write(path.join(docs, 'private.png'), await png(103));
+  write(path.join(docs, 'private.html'), '<img src="private.png">');
   write(path.join(docs, 'good.png'), await png(101));
   write(path.join(docs, 'README.md'), [
     '# Readme',
     '![](good.png)',
     `<img src="good.png" srcset="${address}">`,
+    `<iframe src="${address.replace('.png', '.html')}" width="400" height="200"></iframe>`,
     DIAGRAM,
     '<script>document.querySelectorAll("img").forEach((image) => image.remove());</script>',
     '<img src="data:," onerror="document.querySelectorAll(\'img\').forEach((image) => image.remove())" alt="Broken">',
@@ -247,7 +249,7 @@ test('a page without a file cannot get a file of this computer into the page its
     <script>document.querySelectorAll('img').forEach((image) => image.remove())</script></body></html>`);
   expect(result.success).toBe(true);
   expect(widthsInPdf()).toEqual([101]);
-  expect(result.job?.warnings).toEqual([]);
+  expect(result.job?.warnings).toEqual([{ kind: 'image', name: 'private.png' }]);
 });
 
 test('a document that sends the page elsewhere does not hold up the export', async () => {
@@ -309,7 +311,7 @@ test('AC1, AC5: images in any HTML are embedded or named', async () => {
 });
 
 test('AC3, AC5: a document cannot hide its images or those of another document', async () => {
-  write(path.join(docs, 'README.md'), '# Readme\n\n</div></div></div>\n\n![](image%201.png)\n\n![](gone.png)\n');
+  write(path.join(docs, 'README.md'), '# Readme\n\n</div></div></div>\n\n<div class="document-section" id="doc-1"></div>\n\n![](image%201.png)\n\n![](gone.png)\n');
   write(path.join(docs, 'sub', 'page.md'),
     `# Page\n\n<img name="images" src="image 2.png"><img name="querySelectorAll" src="image 3.png"><img name="readyState" src="gone too.png"><img name="querySelector" src="image 3.png"><form name="getElementById"></form>\n\n${DIAGRAM}`);
   write(path.join(docs, 'image 1.png'), await png(101));
@@ -336,6 +338,28 @@ test('AC4, AC7: a background image from a slow server is waited for, or reported
   write(path.join(docs, 'README.md'), `# Readme\n\n${background('?wait=60000')}\n`);
   await exportFromMenu('Export to PDF');
   await expect(warnings()).toHaveText(['A background image']);
+});
+
+test('AC4: a local image in a style or a drawing is reported', async () => {
+  const file = write(path.join(docs, 'my banner.png'), await png(103)).replace(/\\/g, '/');
+  write(path.join(docs, 'README.md'), [
+    '# Readme',
+    `<div style="height:40px;background-image:url('file:///${encodeURI(file)}')"></div>`,
+    '<svg width="50" height="50"><image href="drawn.png" width="50" height="50"/><image href="data:image/gif;base64,R0lGODlhAQABAAAAACw="/></svg>',
+    '<div style="background-image:url(https://example.com/a.png)"></div>',
+  ].join('\n\n'));
+  await serverAnswers(await png(102));
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  await expect(warnings()).toHaveText(['my banner.png in README.md', 'drawn.png in README.md']);
+});
+
+test('AC6: a diagram that fails while it is drawn is reported', async () => {
+  write(path.join(docs, 'README.md'),
+    '# Readme\n\n```mermaid\nflowchart TD\n  A@{ img: "https://127.0.0.1:1/gone.png", w: 60, h: 60 }\n```\n\n' + DIAGRAM);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  await expect(warnings()).toHaveText(['Diagram 1 in README.md']);
 });
 
 test('AC6: a page without a file names a diagram the viewer could not draw', async () => {

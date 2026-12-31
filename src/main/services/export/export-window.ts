@@ -7,8 +7,8 @@ import { BrowserWindow } from 'electron';
 import type { ExportWarning } from '../../../shared/types/export';
 import {
   FIND_MISSING_SCRIPT,
-  LIST_IMAGES_SCRIPT,
-  readImage,
+  ImageReader,
+  listImagesScript,
   setImageScript,
   toWarnings,
   type ImageSource,
@@ -45,7 +45,9 @@ export function createExportWindow(): BrowserWindow {
  */
 export function pagePolicy(nonce?: string): string {
   const scripts = nonce ? `'nonce-${nonce}'` : "'none'";
-  return `<meta http-equiv="Content-Security-Policy" content="img-src data: https:; script-src ${scripts}; base-uri 'none'">`;
+  const policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: https:; "
+    + `script-src ${scripts}; base-uri 'none'`;
+  return `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
 }
 
 /**
@@ -68,16 +70,18 @@ export function runInPage<T>(window: BrowserWindow, script: string): Promise<T> 
 export async function loadExportPage(
   window: BrowserWindow,
   htmlPath: string,
-  sourceOf: (document: number | null) => ImageSource
+  sourceOf: (document: number | null) => ImageSource,
+  sectionMark = ''
 ): Promise<void> {
   // Not until everything is loaded: an image on a slow site would hold up the export
   await whilePageLives(window, new Promise<void>((resolve, reject) => {
     window.webContents.once('dom-ready', () => resolve());
     window.loadFile(htmlPath).catch(reject);
   }));
-  const images = await runInPage<PageImage[]>(window, LIST_IMAGES_SCRIPT);
+  const images = await runInPage<PageImage[]>(window, listImagesScript(sectionMark));
+  const reader = new ImageReader();
   for (const [index, { src, document }] of images.entries()) {
-    const data = await readImage(src, sourceOf(document));
+    const data = await reader.read(src, sourceOf(document));
     if (data) await runInPage(window, setImageScript(index, data));
   }
 }
