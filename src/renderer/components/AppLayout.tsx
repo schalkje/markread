@@ -9,7 +9,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTabsStore } from '../stores/tabs';
 import { useFoldersStore } from '../stores/folders';
-import { pickFile, pickFolder, watchFolder, type PickResult } from '../services/open-dialogs';
+import { createLocalFolder, findOpenFolder, pickFile, pickFolder, watchFolder, type PickResult } from '../services/open-dialogs';
 import { useSettingsStore } from '../stores/settings';
 import { recentsFavoritesService } from '../services/recents-favorites-service';
 import { useRecentsFavorites } from '../hooks/useRecentsFavorites';
@@ -3133,6 +3133,9 @@ const AppLayout: React.FC = () => {
             overview = '*This folder contains no markdown files.*\n\nCreate a markdown file to get started.';
           }
           overview = `# ${folderName}\n\n${overview}`;
+          if (existingTab && contentCacheRef.current.get(overviewPath) !== overview) {
+            useTabsStore.getState().invalidateTabCache(existingTab.id);
+          }
           contentCacheRef.current.set(overviewPath, overview);
           setCurrentFile(overviewPath);
           setCurrentContent(overview);
@@ -3182,15 +3185,19 @@ const AppLayout: React.FC = () => {
   };
 
   /** Show one system dialog at a time, and report a failure (issue #32) */
-  const chooseAndOpen = async <T,>(pick: () => Promise<PickResult<T>>, open: (value: T) => Promise<void>) => {
+  const chooseAndOpen = async <T,>(
+    pick: (onDialogClosed: () => void) => Promise<PickResult<T>>,
+    open: (value: T) => Promise<void>
+  ) => {
     if (isChoosingRef.current) return;
     isChoosingRef.current = true;
-    let result: PickResult<T>;
-    try {
-      result = await pick();
-    } finally {
-      isChoosingRef.current = false; // Opening can take long, and does not keep the dialog busy
-    }
+    let isDialogOpen = true;
+    const onDialogClosed = () => {
+      if (isDialogOpen) isChoosingRef.current = false; // Reading can take long, and may not block the next choice
+      isDialogOpen = false;
+    };
+    const result = await pick(onDialogClosed);
+    onDialogClosed(); // Also when the dialog failed
     if (result.status === 'failed') {
       setToast({ message: result.message, type: 'error' });
     } else if (result.status === 'picked') {
@@ -3203,6 +3210,7 @@ const AppLayout: React.FC = () => {
     useTabsStore.getState().setActiveTab(tab.id);
     setCurrentFile(tab.filePath); // Home also shows without a current file
     setShowHome(false);
+    setError(null);
     try {
       const displayName = path.split(/[/\\]/).filter(Boolean).pop() || path;
       await recentsFavoritesService.addRecent({ path, type, lastOpened: Date.now(), displayName });
@@ -3224,9 +3232,14 @@ const AppLayout: React.FC = () => {
   });
 
   /** Let the user choose a folder. Its first document opens, unless the folder already has a tab. */
-  const openFolder = () => chooseAndOpen(pickFolder, async ({ folder, wasOpen }) => {
+  const openFolder = () => chooseAndOpen(pickFolder, async (folderPath) => {
     const { addFolder } = useFoldersStore.getState();
-    const openTab = Array.from(useTabsStore.getState().tabs.values()).find((t) => t.folderId === folder.id);
+    const openedFolder = findOpenFolder(folderPath);
+    const folder = openedFolder ?? createLocalFolder(folderPath);
+    const folderTabs = Array.from(useTabsStore.getState().tabs.values()).filter((t) => t.folderId === folder.id);
+    // An overview stands in for a document, so then the folder is read again
+    const isOverview = (tab: Tab) => tab.filePath.endsWith('/[Folder Overview]');
+    const openTab = folderTabs.find((t) => !isOverview(t));
     if (openTab) {
       addFolder(folder); // Makes the open folder the active one
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
@@ -3239,7 +3252,12 @@ const AppLayout: React.FC = () => {
     initializingFoldersRef.current.add(folder.id);
     addFolder(folder);
     await handleFolderOpened(folder.path);
-    if (!wasOpen && useFoldersStore.getState().folders.some((f) => f.id === folder.id)) {
+    const { getActiveTab, removeTab } = useTabsStore.getState();
+    const shownTab = getActiveTab();
+    if (shownTab?.folderId === folder.id && !isOverview(shownTab)) {
+      folderTabs.forEach((t) => removeTab(t.id)); // The overview, now that there is a document
+    }
+    if (!openedFolder && useFoldersStore.getState().folders.some((f) => f.id === folder.id)) {
       void watchFolder(folder.path);
     }
   });
@@ -4248,6 +4266,8 @@ const AppLayout: React.FC = () => {
             />
           ) : (
             <MarkdownViewer
+              // The error screen replaces the page, so the page is drawn afresh after it (issue #32)
+              key={error ? 'error' : 'document'}
               content={contentForCurrentFile}
               filePath={currentFile}
               isLoading={isLoading}

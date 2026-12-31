@@ -217,7 +217,7 @@ async function mainAnswers(channel: string, key: string, value: string, answer: 
     const original = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers.get(channel)!;
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (event, payload) => {
-      if (payload[key] === value && payload.maxDepth !== 1) {
+      if (payload[key] === value) {
         if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
         if (answer.error) return { success: false, error: answer.error };
       }
@@ -392,4 +392,34 @@ test('Open Folder for This File uses the folder that is open from the recent ite
   await expect(folderName()).toContainText('Folder B');
   await expect(page.locator('.file-tree').getByTitle(path.join(folderB, 'other.md'), { exact: true })).toBeVisible();
   expect(await openFolderNames()).toEqual(['Folder B']);
+});
+
+test('AC6: a folder that only shows its overview is read again', async () => {
+  const readme = path.join(folderB, 'README.md');
+  fs.rmSync(path.join(folderB, 'other.md'));
+  fs.rmSync(readme);
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expect(page.locator('.markdown-viewer__buffer--active')).toContainText('This folder is empty');
+
+  write(readme, '# Readme B\n');
+  await fileMenu('Open Folder');
+  await expect(heading()).toHaveText('Readme B');
+  await expect(tabs()).toHaveCount(2); // The document replaces the overview
+  expect(await openFolderNames()).toEqual(['Folder A', 'Folder B']);
+});
+
+test('AC6: an earlier error makes place for the document', async () => {
+  const other = path.join(folderB, 'other.md');
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await mainAnswers('file:read', 'filePath', other, { error: 'EBUSY' });
+  await page.locator('.file-tree').getByTitle(other, { exact: true }).click();
+  await expect(page.getByText('Failed to load file')).toBeVisible();
+
+  await dialogReturns(path.join(folderB, 'README.md'));
+  await fileMenu('Open File');
+  await expect(page.getByText('Failed to load file')).toHaveCount(0);
+  await expect(heading()).toHaveText('Readme B');
 });
