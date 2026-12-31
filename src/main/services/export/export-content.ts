@@ -8,8 +8,8 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import type { ExportWarning } from '../../../shared/types/export';
+import MarkdownIt from 'markdown-it';
 import { decodeLinkPath } from '../../../shared/utils/link-paths';
-import { resolveLinkPath } from '../path-resolver';
 
 const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -23,40 +23,46 @@ const MIME_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
 };
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
-
 const IMAGE = /<img\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
 const ATTRIBUTE = /([^\s="'>/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
 
+const { unescapeAll } = new MarkdownIt().utils;
+
+/** Only the entities: unescapeAll would also take the backslashes out of a path */
 const unescapeHtml = (text: string) =>
-  text.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_match, name: string) => ENTITIES[name]);
+  text.replace(/&(?:#x[\da-f]+|#\d+|\w+);/gi, (entity) => unescapeAll(entity));
 
 const escapeAttribute = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The file of an image, or null when it is not on this computer or does not exist */
 async function findImageFile(src: string, documentPath: string | null): Promise<string | null> {
-  try {
-    if (/^mdfile:/i.test(src)) return fileURLToPath(src.replace(/^mdfile:/i, 'file:'));
-    if (/^file:/i.test(src)) return fileURLToPath(src);
-  } catch {
-    return null;
-  }
+  if (/^(mdfile|file):/i.test(src)) return fileURLToPath(src.replace(/^mdfile:/i, 'file:'));
   if (!documentPath) return null;
-  const resolved = await resolveLinkPath(documentPath, src);
-  return resolved.exists && !resolved.isDirectory ? resolved.absolutePath ?? null : null;
+  // The address as it is comes second, for a file whose name really has %20 in it
+  for (const name of [decodeLinkPath(src), src]) {
+    const file = path.resolve(path.dirname(documentPath), name);
+    if (await fs.stat(file).then((stats) => stats.isFile(), () => false)) return file;
+  }
+  return null;
 }
+
+/**
+ * Where the HTML comes from. The images of a repository are not on this computer, and its
+ * documents are written by others: they must not get a file of this computer into the page.
+ */
+export type ImageSource = { documentPath: string } | 'page' | 'repository';
 
 /**
  * Put the file of every image in the HTML as data, because the page that becomes the PDF
  * may not load files. Every image is marked with its name, for `FIND_MISSING_SCRIPT`.
- * Without `documentPath`, only images with a complete address are found.
+ * In a page without a document, only images with a complete address are found.
  */
-export async function embedImages(html: string, documentPath: string | null): Promise<string> {
+export async function embedImages(html: string, source: ImageSource): Promise<string> {
   const parts: Array<string | Promise<string>> = [];
   let end = 0;
   for (const match of html.matchAll(IMAGE)) {
-    parts.push(html.slice(end, match.index), embedImage(match[0], documentPath));
+    parts.push(html.slice(end, match.index), embedImage(match[0], source));
     end = match.index + match[0].length;
   }
   parts.push(html.slice(end));
@@ -71,32 +77,30 @@ function readAttribute(tag: string, name: string): string | null {
   return null;
 }
 
-async function embedImage(tag: string, documentPath: string | null): Promise<string> {
+async function embedImage(tag: string, source: ImageSource): Promise<string> {
   const src = readAttribute(tag, 'src')?.trim();
   if (!src) return tag;
 
   let name = decodeLinkPath(src);
-  let address = src;
-  let loading = 'eager';
+  let added = '';
   if (/^data:/i.test(src)) {
     name = readAttribute(tag, 'alt') || 'Embedded image';
   } else if (/^(https?:)?\/\//i.test(src)) {
     name = src;
-    loading = 'lazy'; // A slow site does not hold up the page; FIND_MISSING_SCRIPT loads it
-  } else {
+    added = ' loading="lazy"'; // A slow site does not hold up the page; FIND_MISSING_SCRIPT loads it
+  } else if (source !== 'repository') {
     try {
-      const file = await findImageFile(src, documentPath);
+      const file = await findImageFile(src, source === 'page' ? null : source.documentPath);
       if (file) {
         const mime = MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-        address = `data:${mime};base64,${(await fs.readFile(file)).toString('base64')}`;
+        added = ` src="data:${mime};base64,${(await fs.readFile(file)).toString('base64')}"`;
       }
     } catch {
       // It stays as it is and does not show, which FIND_MISSING_SCRIPT reports
     }
   }
   // When an attribute occurs twice, the first one counts
-  return `<img src="${escapeAttribute(address)}" loading="${loading}" data-export-name="${escapeAttribute(name)}"`
-    + tag.slice('<img'.length);
+  return `<img${added} data-export-name="${escapeAttribute(name)}"` + tag.slice('<img'.length);
 }
 
 /** Something that does not show: `document` is the number of its section, or null without sections */
@@ -108,8 +112,8 @@ export interface MissingItem {
 
 /**
  * Runs in the page the PDF is made from, and gives a `MissingItem[]`. It looks at what shows,
- * so it finds an image that is missing, damaged or cannot be downloaded alike. An image gets
- * ten seconds to load.
+ * so it finds an image that is missing, damaged or cannot be downloaded alike. It waits
+ * for images until none has finished loading for ten seconds.
  */
 export const FIND_MISSING_SCRIPT = `(async () => {
   const documentOf = (element) => {
@@ -118,10 +122,14 @@ export const FIND_MISSING_SCRIPT = `(async () => {
   };
   const images = [...document.querySelectorAll('img[data-export-name]')];
   images.forEach((image) => { image.loading = 'eager'; });
-  const end = Date.now() + 10000;
-  do {
+  let loading = images.length;
+  let lastFinished = Date.now();
+  while (loading > 0 && Date.now() - lastFinished < 10000) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-  } while (Date.now() < end && !images.every((image) => image.complete));
+    const left = images.filter((image) => !image.complete).length;
+    if (left < loading) lastFinished = Date.now();
+    loading = left;
+  }
   const missing = images.filter((image) => !image.complete || image.naturalWidth === 0)
     .map((image) => ({ kind: 'image', name: image.dataset.exportName, document: documentOf(image) }));
 

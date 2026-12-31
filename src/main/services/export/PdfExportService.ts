@@ -8,6 +8,7 @@ import { BrowserWindow } from 'electron';
 import { EventEmitter } from 'events';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import * as os from 'os';
 import crypto from 'crypto';
 import type {
   ExportJob,
@@ -77,6 +78,7 @@ export class PdfExportService extends EventEmitter {
     this.emitProgress(job);
 
     let pdfWindow: BrowserWindow | null = null;
+    const tempHtmlPath = path.join(os.tmpdir(), `markread-export-${job.id}.html`);
 
     try {
       // Update status to in-progress
@@ -103,10 +105,9 @@ export class PdfExportService extends EventEmitter {
       job.progress.percentComplete = 20;
       this.emitProgress(job);
 
-      // Load HTML content
-      await pdfWindow.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(await embedImages(htmlContent, null))}`
-      );
+      // Load the HTML from a temp file: Chromium refuses a data: URL of more than about 2 MB
+      await fs.writeFile(tempHtmlPath, '\uFEFF' + await embedImages(htmlContent, 'page'), 'utf-8');
+      await pdfWindow.loadFile(tempHtmlPath);
 
       // Wait for content to finish rendering (including async elements like diagrams)
       await this.waitForContentReady();
@@ -167,6 +168,7 @@ export class PdfExportService extends EventEmitter {
       if (pdfWindow && !pdfWindow.isDestroyed()) {
         pdfWindow.close();
       }
+      fs.unlink(tempHtmlPath).catch(() => {});
       this.activeJobs.delete(job.id);
     }
   }

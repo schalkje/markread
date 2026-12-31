@@ -286,7 +286,7 @@ export class FolderExportService extends EventEmitter {
         const rawHtml = this.md.render(content);
         // Embed images (those of a repository are remote and only reported as missing),
         // prefix header IDs for uniqueness, and transform links
-        let processedHtml = await embedImages(rawHtml, isRepositoryExport ? null : file.path);
+        let processedHtml = await embedImages(rawHtml, isRepositoryExport ? 'repository' : { documentPath: file.path });
         processedHtml = this.prefixHeaderIds(processedHtml, i);
         processedHtml = this.transformLinks(processedHtml, i, file, filePathMap);
         file.renderedHtml = processedHtml;
@@ -539,7 +539,7 @@ export class FolderExportService extends EventEmitter {
 
       // Render markdown server-side using the shared markdown-it instance
       const rawHtml = this.md.render(content);
-      let processedHtml = await embedImages(rawHtml, filePath);
+      let processedHtml = await embedImages(rawHtml, { documentPath: filePath });
       processedHtml = this.prefixHeaderIds(processedHtml, 0);
       // No cross-file link transformation for single-file export; preserve
       // anchor links by prefixing them with the document anchor so they keep

@@ -21,7 +21,7 @@ let documentPath: string;
 
 /** What a file with this content looks like in the page */
 const data = (content: string, mime = 'image/png') => `src="data:${mime};base64,${Buffer.from(content).toString('base64')}"`;
-const embed = (markdown: string) => embedImages(md.render(markdown), documentPath);
+const embed = (markdown: string) => embedImages(md.render(markdown), { documentPath });
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-export-'));
@@ -52,13 +52,13 @@ describe('embedImages', () => {
 
   it('embeds images with a complete address, also without a document', async () => {
     const file = path.join(root, 'C# notes.png');
-    expect(await embedImages(`<img src="${toMdFileUrl(file)}">`, null)).toContain(data('C# notes.png'));
-    expect(await embedImages(`<img src="${toMdFileUrl(file).replace('mdfile:', 'file:')}">`, null)).toContain(data('C# notes.png'));
+    expect(await embedImages(`<img src="${toMdFileUrl(file)}">`, 'page')).toContain(data('C# notes.png'));
+    expect(await embedImages(`<img src="${toMdFileUrl(file).replace('mdfile:', 'file:')}">`, 'page')).toContain(data('C# notes.png'));
   });
 
   it('reads the src of an HTML tag, whatever else the tag has', async () => {
     const html = `<p><img alt="a > b src=other.png" SRC='my image.png' width=20><img src=plain.png></p>`;
-    const result = await embedImages(html, documentPath);
+    const result = await embedImages(html, { documentPath });
     expect(result).toContain(data('my image.png'));
     expect(result).toContain(data('plain.png'));
     expect(result).toContain('width=20');
@@ -70,19 +70,44 @@ describe('embedImages', () => {
   });
 
   it('keeps an image that is not there, with its name as the reader knows it', async () => {
-    expect(await embed('![](not%20here.png)')).toContain('src="not%20here.png" loading="eager" data-export-name="not here.png"');
+    expect(await embed('![](not%20here.png)')).toContain('data-export-name="not here.png" src="not%20here.png"');
     expect(await embed('![](<my images>)')).toContain('data-export-name="my images"');
-    expect(await embedImages('<img src="my image.png">', null)).toContain('src="my image.png"');
+    expect(await embedImages('<img src="my image.png">', 'page')).toContain('src="my image.png"');
+  });
+
+  it('embeds an image with two dots in its name or folder', async () => {
+    fs.mkdirSync(path.join(root, 'notes..old'));
+    fs.writeFileSync(path.join(root, 'notes..old', 'v1..v2.png'), 'dots');
+    expect(await embed('![](notes..old/v1..v2.png)')).toContain(data('dots'));
+  });
+
+  it('does not put a file of this computer in a page of a repository', async () => {
+    const file = path.join(root, 'plain.png');
+    for (const src of [toMdFileUrl(file), toMdFileUrl(file).replace('mdfile:', 'file:'), file, 'plain.png']) {
+      const result = await embedImages(`<img src="${src}">`, 'repository');
+      expect(result).not.toContain('base64');
+      expect(result).toContain('data-export-name=');
+    }
+  });
+
+  it('understands every character reference, and keeps an address it does not replace', async () => {
+    expect(await embedImages('<img src="&eacute;t&#233;.png">', { documentPath })).toContain(data('été.png'));
+    expect(await embedImages('<img src="this &#x26; that.png">', { documentPath })).toContain(data('this & that.png'));
+    expect(await embedImages(String.raw`<img src=".\my images\plain.png">`, { documentPath })).toContain(data('sub plain.png'));
+    const remote = 'src="https://example.com/a?b=1&#38;c=2"';
+    const result = await embedImages(`<img ${remote}>`, { documentPath });
+    expect(result).toContain(remote);
+    expect(result.match(/ src=/g)).toHaveLength(1);
   });
 
   it('leaves the address of an image on the internet as it is', async () => {
     expect(await embed('![](https://example.com/a%20b.png?x=1&y=2)')).toContain(
-      'src="https://example.com/a%20b.png?x=1&amp;y=2" loading="lazy" data-export-name="https://example.com/a%20b.png?x=1&amp;y=2"');
+      '<img loading="lazy" data-export-name="https://example.com/a%20b.png?x=1&amp;y=2" src="https://example.com/a%20b.png?x=1&amp;y=2"');
   });
 
   it('changes nothing else', async () => {
     const html = md.render('# Title\n\n`<img src="my image.png">` and $& $1\n');
-    expect(await embedImages(html, documentPath)).toBe(html);
+    expect(await embedImages(html, { documentPath })).toBe(html);
   });
 });
 

@@ -146,7 +146,8 @@ test('AC1, AC3: exporting a file from the file tree embeds both ways of writing 
 
 test('AC3, AC4: a page without a file embeds images and names what is missing', async () => {
   write(path.join(docs, 'README.md'), '# Readme\n');
-  write(path.join(docs, 'my image.png'), await png(101));
+  // Together more than fits in a data: address, which this export used to load the page
+  write(path.join(docs, 'my image.png'), Buffer.concat([await png(101), Buffer.alloc(3_000_000)]));
   const address = `mdfile:///${encodeURI(path.join(docs, 'my image.png').replace(/\\/g, '/'))}`;
   const result = await page.evaluate((src) => (window as unknown as {
     exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean; job?: { warnings?: unknown } }> };
@@ -201,24 +202,24 @@ test('AC5: with many missing images the dialog names five and counts the others'
   ]);
 });
 
-/** Answer every https request with this image after a delay, or never */
-async function serverAnswers(image: Buffer | null, delay = 0): Promise<void> {
-  await electronApp.evaluate(({ session }, [base64, ms]) => {
-    session.defaultSession.protocol.handle('https', () => new Promise((resolve) => {
+/** Answer every https request with this image after `?wait=` milliseconds, or never */
+async function serverAnswers(image: Buffer | null): Promise<void> {
+  await electronApp.evaluate(({ session }, base64) => {
+    session.defaultSession.protocol.handle('https', (request) => new Promise((resolve) => {
       (globalThis as unknown as { askedAt?: number }).askedAt = Date.now();
-      if (base64 !== null) setTimeout(() => resolve(new Response(Buffer.from(base64, 'base64'))), ms);
+      if (base64 !== null) setTimeout(() => resolve(new Response(Buffer.from(base64, 'base64'))), Number(new URL(request.url).searchParams.get('wait')));
     }));
-  }, [image?.toString('base64') ?? null, delay] as [string | null, number]);
+  }, image?.toString('base64') ?? null);
 }
 
 test('AC7: no warning for an SVG without a size, a lazy or hidden image, one from a slow server, and a diagram', async () => {
-  await serverAnswers(await png(102), 2000);
+  await serverAnswers(await png(102));
   write(path.join(docs, 'README.md'), [
     '# Readme',
     '![](my%20drawing.svg)',
     '<img src="my image.png" loading="lazy">',
     '<details><summary>More</summary><img src="folded.png"></details>',
-    '![](https://example.com/a%20b.png)',
+    '![](https://example.com/a%20b.png?wait=2000)',
     DIAGRAM,
   ].join('\n\n'));
   write(path.join(docs, 'my drawing.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="20"/></svg>');
@@ -227,6 +228,16 @@ test('AC7: no warning for an SVG without a size, a lazy or hidden image, one fro
   await openFolder();
   await exportFromMenu('Export to PDF');
   expect(widthsInPdf()).toEqual([101, 102]);
+  await expectNothingMissing();
+});
+
+test('AC7: images from a server may take longer than ten seconds together', async () => {
+  await serverAnswers(await png(102));
+  const images = [5000, 10000, 15000].map((wait) => `![](https://example.com/${wait}.png?wait=${wait})`);
+  write(path.join(docs, 'README.md'), `# Readme\n\n${images.join('\n\n')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(widthsInPdf()).toEqual([102]);
   await expectNothingMissing();
 });
 
