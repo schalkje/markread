@@ -46,9 +46,12 @@ function possibleFiles(src: string, source: ImageSource): string[] {
   return [decodeLinkPath(src), src].map((name) => path.resolve(path.dirname(source.documentPath), name));
 }
 
-async function readAsData(file: string): Promise<string | null> {
+/** The file as a data: address; `onAnswer` is called when the disk or the network has found it */
+async function readAsData(file: string, onAnswer?: () => void): Promise<string | null> {
   try {
-    if ((await fs.stat(file)).size > MAX_IMAGE_SIZE) return null;
+    const { size } = await fs.stat(file);
+    onAnswer?.();
+    if (size > MAX_IMAGE_SIZE) return null;
     const mime = MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
     return `data:${mime};base64,${(await fs.readFile(file)).toString('base64')}`;
   } catch {
@@ -82,7 +85,9 @@ export class ImageReader {
         resolve(null);
       }, this.timeout);
     });
-    return Promise.race([this.readFile(file), silence]).finally(() => clearTimeout(timer));
+    // Only the answer has a time limit: a large file may take longer
+    const answered = () => clearTimeout(timer);
+    return Promise.race([this.readFile(file, answered), silence]).finally(answered);
   }
 }
 
@@ -174,14 +179,24 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   }
   if (loading > 0) window.stop();
 
-  // Files of this computer in a style or a drawing: the page may not load them
-  findInDocuments('[style*="url("], image').forEach(({ element, document }) => {
-    const addresses = element.matches('image')
-      ? [new URL(element.href.baseVal, element.baseURI).href]
-      : [...getComputedStyle(element).backgroundImage.matchAll(/url\\("([^"]*)"\\)/g)].map((match) => match[1]);
-    addresses.filter((address) => address.startsWith('file:')).forEach((address) => {
-      missing.push({ kind: 'image', src: address.split('/').pop(), document });
+  // Images in styles and drawings that the policy of the page blocks: all but data: and https:
+  const properties = ['backgroundImage', 'borderImageSource', 'listStyleImage', 'maskImage', 'content'];
+  const addressesOf = (element) => {
+    if (element.matches('image')) return [element.getAttribute('href') || element.getAttribute('xlink:href') || ''];
+    return ['', '::before', '::after'].flatMap((part) => {
+      const style = getComputedStyle(element, part);
+      return properties.flatMap((property) =>
+        [...(style[property] || '').matchAll(/url\\("([^"]*)"\\)/g)].map((match) => match[1]));
     });
+  };
+  const hasStyles = [...document.querySelectorAll('style')].some((style) => style.textContent.includes('url('));
+  findInDocuments(hasStyles ? '*' : '[style*="url("], image').forEach(({ element, document }) => {
+    addressesOf(element)
+      .filter((address) => address && !/^(data:|https:|#)/i.test(address) && !address.startsWith(location.href + '#'))
+      .forEach((address) => {
+        const src = address.startsWith('file:') ? address.split('/').pop() : address;
+        missing.push({ kind: 'image', src, document });
+      });
   });
 
   // The export draws its diagrams in pre.mermaid; a page without a file has those of the viewer
