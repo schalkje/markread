@@ -20,6 +20,8 @@ import './FileTree.css';
 /** A request to show one file in the tree; every request has its own id */
 export interface RevealRequest {
   id: number;
+  /** The tab the file is revealed for */
+  tabId: string | null;
   folderId: string;
   filePath: string;
 }

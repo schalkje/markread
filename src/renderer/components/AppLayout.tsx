@@ -100,10 +100,15 @@ const AppLayout: React.FC = () => {
 
   // Issue #37: drop a reveal that is still waiting for its tree when the user moves on
   useEffect(() => {
-    if (revealRequest && (activeFolderId !== revealRequest.folderId || sidebarView !== 'files' || !showSidebar)) {
+    if (revealRequest && (
+      activeTabId !== revealRequest.tabId ||
+      activeFolderId !== revealRequest.folderId ||
+      sidebarView !== 'files' ||
+      !showSidebar
+    )) {
       setRevealRequest(null);
     }
-  }, [revealRequest, activeFolderId, sidebarView, showSidebar]);
+  }, [revealRequest, activeTabId, activeFolderId, sidebarView, showSidebar]);
 
   // Sidebar width state (resizable)
   const [sidebarWidth, setSidebarWidth] = useState(250);
@@ -2080,6 +2085,15 @@ const AppLayout: React.FC = () => {
       // Set cleanup flag IMMEDIATELY and SYNCHRONOUSLY to prevent auto-create
       isCleaningUpRef.current = true;
 
+      // Without tabs there is no document to show, also when a folder is still open:
+      // a reveal can move the only tab of a folder to another one (issue #37)
+      if (tabs.size === 0) {
+        console.log('[AppLayout] All tabs closed, showing welcome screen');
+        setCurrentFile(null);
+        setCurrentContent('');
+        setError(null);
+      }
+
       // Handle cleanup asynchronously but properly
       (async () => {
         for (const removedTabId of removedTabIds) {
@@ -2091,13 +2105,6 @@ const AppLayout: React.FC = () => {
           // Skip if tab has no folder (direct file)
           if (!removedTab.folderId) {
             console.log('[AppLayout] Removed tab has no folderId, skipping');
-            // If this was the last tab, show welcome screen
-            if (tabs.size === 0) {
-              console.log('[AppLayout] All tabs closed (direct file), showing welcome screen');
-              setCurrentFile(null);
-              setCurrentContent('');
-              setError(null);
-            }
             isCleaningUpRef.current = false;
             continue;
           }
@@ -2559,7 +2566,12 @@ const AppLayout: React.FC = () => {
 
       // The tree clears the request once it has handled it
       revealRequestIdRef.current += 1;
-      setRevealRequest({ id: revealRequestIdRef.current, folderId, filePath });
+      setRevealRequest({
+        id: revealRequestIdRef.current,
+        tabId: useTabsStore.getState().activeTabId, // The tab bar activates the revealed tab first
+        folderId,
+        filePath,
+      });
     };
 
     // Handle view folder directory from file tree context menu
