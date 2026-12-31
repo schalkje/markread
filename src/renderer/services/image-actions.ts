@@ -13,7 +13,7 @@ interface Size {
   height: number;
 }
 
-async function readImage(src: string): Promise<string> {
+export async function readImage(src: string): Promise<string> {
   const result = await window.exportApi.readImage({ src });
   if (!result.success || !result.dataUrl) throw new Error(result.error || 'The image could not be read');
   return result.dataUrl;

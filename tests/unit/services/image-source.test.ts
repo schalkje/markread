@@ -23,6 +23,23 @@ describe('readImage', () => {
       .toEqual({ bytes: Buffer.from('<svg/>'), type: 'image/svg+xml' });
   });
 
+  it('keeps a % that starts no code, as a browser does', async () => {
+    expect((await readImage("data:image/svg+xml;utf8,<svg width='100%' id='%C3%A9é'/>", noWeb)).bytes.toString())
+      .toBe("<svg width='100%' id='éé'/>");
+  });
+
+  it('stops when a server that tells no size sends too much', async () => {
+    let sent = 0;
+    const endless = async () => new Response(new ReadableStream({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(new Uint8Array(10 * 1024 * 1024));
+      },
+    }), { headers: { 'content-type': 'image/png' } });
+    await expect(readImage('https://a.test/a.png', endless)).rejects.toThrow('too large');
+    expect(sent).toBeLessThan(15);
+  });
+
   it('reads one from the web', async () => {
     const web = async () => new Response('x', { headers: { 'content-type': 'image/svg+xml; charset=utf-8' } });
     expect(await readImage('https://a.test/a', web)).toEqual({ bytes: Buffer.from('x'), type: 'image/svg+xml' });

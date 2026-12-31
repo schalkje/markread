@@ -178,6 +178,8 @@ const AppLayout: React.FC = () => {
   const diagramDataRef = useRef<Map<string, {
     svgContent: string; mermaidCode: string; imageSrc?: string; documentPath?: string; folderId?: string | null;
   }>>(new Map());
+  // By the address of the tab, which a duplicate of the tab has as well
+  const diagramOf = (filePath?: string | null) => diagramDataRef.current.get(filePath?.replace('diagram://', '') ?? '');
 
   // T055: Ref for the main content container (used by copy shortcuts)
   const mainContentRef = useRef<HTMLDivElement>(null);
@@ -1509,10 +1511,9 @@ const AppLayout: React.FC = () => {
       const { canAddTab, setActiveTab } = useTabsStore.getState();
       if (imageSrc) {
         // Issue #34: an image that is open already is shown again
-        const opened = [...diagramDataRef.current].find(([id, data]) => data.imageSrc === imageSrc
-          && useTabsStore.getState().tabs.has(id));
+        const opened = [...useTabsStore.getState().tabs.values()].find((tab) => diagramOf(tab.filePath)?.imageSrc === imageSrc);
         if (opened) {
-          setActiveTab(opened[0]);
+          setActiveTab(opened.id);
           return;
         }
       }
@@ -1523,13 +1524,13 @@ const AppLayout: React.FC = () => {
       }
 
       // Generate a unique tab ID for this diagram
-      const diagramTabId = `diagram-${Date.now()}`;
+      const diagramTabId = `diagram-${crypto.randomUUID()}`;
 
       // Store diagram data
       const { addTab, tabs, activeTabId: sourceTabId } = useTabsStore.getState();
       const source = sourceTabId ? tabs.get(sourceTabId) : undefined;
       // From the tab of a diagram or an image, the document is that of the tab
-      const from = sourceTabId ? diagramDataRef.current.get(sourceTabId) : undefined;
+      const from = diagramOf(source?.filePath);
       diagramDataRef.current.set(diagramTabId, {
         svgContent,
         mermaidCode,
@@ -1942,7 +1943,9 @@ const AppLayout: React.FC = () => {
       const { activeTabId, tabs, invalidateTabCache } = useTabsStore.getState();
       const activeTab = activeTabId ? tabs.get(activeTabId) : null;
 
-      if (activeTab?.filePath) {
+      if (activeTab?.filePath.startsWith('diagram://')) {
+        window.dispatchEvent(new CustomEvent('image:refresh')); // DiagramTabView listens (issue #34)
+      } else if (activeTab?.filePath) {
         try {
           // Check if it's a git repository file or local file
           const folder = useFoldersStore.getState().folders.find(f => f.id === activeTab.folderId);
@@ -3647,7 +3650,10 @@ const AppLayout: React.FC = () => {
             {sidebarView === 'files' && (() => {
               const activeTabId = useTabsStore.getState().activeTabId;
               const activeTab = tabs.size > 0 ? Array.from(tabs.values()).find(t => t.id === activeTabId) : null;
-              const isDirectFile = activeTab?.isDirectFile === true;
+              // The tab of a diagram or an image belongs to the folder of its document
+              const isDirect = (tab: Tab) => tab.isDirectFile
+                && !folders.some((f) => f.id === activeFolderId && f.id === diagramOf(tab.filePath)?.folderId);
+              const isDirectFile = !!activeTab && isDirect(activeTab);
 
               console.log('[AppLayout] Sidebar files view - checking modes:', {
                 tabsCount: tabs.size,
@@ -3668,14 +3674,14 @@ const AppLayout: React.FC = () => {
 
               // Mode 2: Direct file mode
               if (isDirectFile) {
-                const directFileTabs = Array.from(tabs.values()).filter(t => t.isDirectFile);
+                const directFileTabs = Array.from(tabs.values()).filter(isDirect);
                 const { setActiveTab } = useTabsStore.getState();
 
                 const handleOpenFolderForFile = async () => {
                   if (!activeTab) return;
 
                   try {
-                    const filePath = activeTab.filePath;
+                    const filePath = diagramOf(activeTab.filePath)?.documentPath ?? activeTab.filePath;
                     // Get the folder path from the file path
                     const folderPath = filePath.split(/[/\\]/).slice(0, -1).join(filePath.includes('\\') ? '\\' : '/');
                     const folderName = folderPath.split(/[\\/]/).pop() || 'Untitled';
@@ -4391,11 +4397,11 @@ const AppLayout: React.FC = () => {
           ) : currentFile?.startsWith('diagram://') ? (
             <DiagramTabView
               key={activeTabId} // Each tab has its own size and links
-              imageSrc={diagramDataRef.current.get(activeTabId || '')?.imageSrc}
-              svgContent={diagramDataRef.current.get(activeTabId || '')?.svgContent || ''}
-              mermaidCode={diagramDataRef.current.get(activeTabId || '')?.mermaidCode || ''}
-              documentPath={diagramDataRef.current.get(activeTabId || '')?.documentPath}
-              folderId={diagramDataRef.current.get(activeTabId || '')?.folderId}
+              imageSrc={diagramOf(currentFile)?.imageSrc}
+              svgContent={diagramOf(currentFile)?.svgContent || ''}
+              mermaidCode={diagramOf(currentFile)?.mermaidCode || ''}
+              documentPath={diagramOf(currentFile)?.documentPath}
+              folderId={diagramOf(currentFile)?.folderId}
             />
           ) : (
             <MarkdownViewer

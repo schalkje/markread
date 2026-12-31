@@ -405,6 +405,87 @@ test('AC6: a link to an SVG that is not there says so', async () => {
   await expect(page.getByText('This image could not be shown')).toBeVisible();
 });
 
+test('AC6: an SVG without a size of its own fills the tab', async () => {
+  write(path.join(docs, 'images', 'sizeless.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#bfdbfe"/></svg>');
+  await openFolder('# Readme\n\n[Sizeless](images/sizeless.svg)\n');
+  await viewer().getByRole('link', { name: 'Sizeless' }).click();
+  await expect.poll(async () => (await tabImage().boundingBox())?.height ?? 0).toBeGreaterThan(400);
+});
+
+test('AC6: the file tree stays while a drawing of the folder is shown', async () => {
+  await openFolder();
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  await expect(page.locator('.sidebar').getByText('README.md', { exact: true })).toBeVisible();
+  await expect(page.getByText('Direct File Mode')).toHaveCount(0);
+});
+
+test('AC6: refreshing shows a drawing that was changed, and opening it again does too', async () => {
+  await openFolder();
+  const open = () => viewer().getByRole('link', { name: 'The drawing' }).click();
+  await open();
+  await expect(tabImage()).toBeVisible();
+  await settle();
+  expect(await colourAt(tabImage(), { x: 25, y: 25 })).toEqual([191, 219, 254]);
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('#bfdbfe', '#bbf7d0'));
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:refresh')));
+  await expect.poll(() => colourAt(tabImage(), { x: 25, y: 25 })).toEqual([187, 247, 208]);
+
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('#bfdbfe', '#fecaca'));
+  await open();
+  await expect(tabImage()).toBeVisible();
+  await expect.poll(() => colourAt(tabImage(), { x: 25, y: 25 })).toEqual([254, 202, 202]);
+});
+
+test('AC6: a duplicate of the tab shows the drawing as well', async () => {
+  await openFolder();
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  await page.locator('.tab--active').click({ button: 'right' });
+  await page.getByText(/^Duplicate/).click();
+  await expect(tabs()).toHaveCount(3);
+  await expect(page.locator('.tab--active')).toContainText('(Copy)');
+  await expect(tabImage()).toBeVisible();
+});
+
+test('AC2: a link to a place in the SVG itself leaves the document where it is', async () => {
+  write(path.join(docs, 'images', 'local.svg'), DRAWING.replace('../docs/C%23%20notes.md#two', '#end'));
+  await openFolder(`# Readme\n\n![Local](images/local.svg)\n\n${FILLER}\n## End\n\n${FILLER}`);
+  const before = await image('Local').boundingBox();
+  await moveTo(image('Local'), NOTES);
+  await expect(preview()).toContainText('#end');
+  await click();
+  await settle();
+  expect(await image('Local').boundingBox()).toEqual(before);
+});
+
+test('AC1: the address of a link in the text stays after leaving an SVG', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NOTES);
+  await expect(preview()).toContainText('notes.md');
+  await viewer().getByRole('link', { name: 'The drawing' }).hover();
+  await settle();
+  await expect(page.locator('.image-overlay')).toHaveCount(0);
+  expect(await preview().allInnerTexts()).toEqual([expect.stringContaining('images/drawing.svg')]);
+});
+
+test('AC5: at the maximum number of tabs, the Tab button says why there is no new one', async () => {
+  await openFolder();
+  await page.evaluate(() => {
+    for (let i = 0; i < 49; i++) {
+      window.dispatchEvent(new CustomEvent('diagram:open-tab', { detail: { svgContent: '<svg/>', heading: `D${i}` } }));
+    }
+  });
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('open-tab').click();
+  await settle();
+  await expect(toast()).toContainText('50');
+});
+
 test('AC7: an SVG runs nothing, loads nothing and changes nothing around it', async () => {
   write(path.join(docs, 'images', 'hostile.svg'), `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
     width="600" height="200" viewBox="0 0 600 200" onload="document.title = 'run'">

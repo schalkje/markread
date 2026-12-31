@@ -6,6 +6,7 @@
 
 import { ipcMain, dialog, net, shell, BrowserWindow } from 'electron';
 import * as fs from 'fs';
+import * as path from 'path';
 import { z } from 'zod';
 import { getPdfExportService } from '../services/export/PdfExportService';
 import { getFolderExportService } from '../services/export/FolderExportService';
@@ -526,8 +527,10 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
       const { src, pngDataBase64 } = ImageSchema.parse(payload);
       const { bytes, type } = await readImage(src, fetchUrl);
       const defaultPath = getImageName(src, type);
-      const extension = defaultPath.split('.').pop() ?? '';
-      const filters = [{ name: `${extension.toUpperCase()} Image`, extensions: [extension] }];
+      const extension = path.extname(defaultPath).slice(1);
+      const filters = extension
+        ? [{ name: `${extension.toUpperCase()} Image`, extensions: [extension] }]
+        : [{ name: 'All Files', extensions: ['*'] }];
       if (pngDataBase64) filters.push({ name: 'PNG Image', extensions: ['png'] });
 
       const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, { title: 'Save Image', defaultPath, filters });

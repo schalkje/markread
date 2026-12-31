@@ -58,6 +58,7 @@ Example:
 - Links with another scheme, such as `mailto:`, are not opened.
 - Links in Mermaid diagrams (`click A "docs/setup.md#install"`) follow the same rules. In a flowchart `_blank` opens a
   new tab. When the diagram is in its own tab, its links open in a new tab, so that the diagram stays open.
+- A link to an SVG file always opens the drawing in its own tab, also with `Shift`.
 - The links in an [SVG image](images.md#links-in-svg-images) work in the same way.
 
 [Jump to section](## Reference Links)

@@ -8,11 +8,15 @@ const IMAGE_TYPES = new Map(Object.entries({
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   gif: 'image/gif',
+  apng: 'image/apng',
   webp: 'image/webp',
   avif: 'image/avif',
   bmp: 'image/bmp',
   ico: 'image/x-icon',
 }));
+
+/** Other names that servers use */
+const SAME_TYPE = new Map([['image/jpg', 'image/jpeg'], ['image/vnd.microsoft.icon', 'image/x-icon']]);
 
 const extensionOf = (name: string): string => /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? '';
 
@@ -35,7 +39,8 @@ export function pathOfMdFileUrl(src: string): string | null {
 }
 
 /** The name to save an image under, with an extension that fits its type */
-export function getImageName(src: string, type: string): string {
+export function getImageName(src: string, givenType: string): string {
+  const type = SAME_TYPE.get(givenType) ?? givenType;
   const path = /^data:/i.test(src) ? '' : src.split(/[?#]/)[0];
   let name = path.split(/[/\\]/).pop() ?? '';
   try {

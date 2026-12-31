@@ -33,6 +33,9 @@ describe('images', () => {
     ['https://a.test/badge/build', 'image/svg+xml', 'build.svg'],
     ['https://a.test/a%2F..%2Fb%3A.png', 'image/png', 'a_.._b_.png'],
     ['https://a.test/', 'image/gif', 'image.gif'],
+    ['https://a.test/photo', 'image/jpg', 'photo.jpg'],
+    ['https://a.test/icon', 'image/vnd.microsoft.icon', 'icon.ico'],
+    ['https://a.test/photo', 'image/x-unknown', 'photo'],
     ['data:image/png;base64,AA/BB', 'image/png', 'image.png'],
   ])('saves %s under a name that fits', (src, type, name) => {
     expect(getImageName(src, type)).toBe(name);

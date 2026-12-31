@@ -36,6 +36,7 @@ const TRANSITION_SAFETY_TIMEOUT_MS = 4000;
 
 /** Tell what a button on a diagram or an image did */
 const showActionResult = (action: string, success: boolean, errorMsg?: string) => {
+  if (success && action === 'open-tab') return; // The tab shows it, or a message why there is none
   // Dispatch toast event for action results
   if (success) {
     const labels: Record<string, string> = {

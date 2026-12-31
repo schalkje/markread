@@ -13,12 +13,33 @@ export interface ImageData {
   type: string;
 }
 
+/** The bytes of the text in a `data:` address. A browser accepts a % that starts no code. */
+const decodeBytes = (text: string): Buffer => Buffer.concat(text.split(/((?:%[0-9a-f]{2})+)/i)
+  .map((part, i) => (i % 2 ? Buffer.from(part.replace(/%/g, ''), 'hex') : Buffer.from(part))));
+
+/** Not every server tells the size beforehand, so stop when there is too much */
+async function readBody(response: Response): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+    size += part.value.length;
+    if (size > MAX_SIZE) {
+      await reader?.cancel();
+      throw new Error('The image is too large');
+    }
+    chunks.push(part.value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** `src` is the address of the image in the page. `fetchUrl` gets one from the web. */
 export async function readImage(src: string, fetchUrl: (url: string) => Promise<Response>): Promise<ImageData> {
   if (/^data:/i.test(src)) {
     const [, type, base64, data] = /^data:([^;,]*)[^,]*?(;base64)?,(.*)$/is.exec(src) ?? [];
     if (!type?.toLowerCase().startsWith('image/')) throw new Error('This is not an image');
-    return { bytes: Buffer.from(decodeURIComponent(data), base64 ? 'base64' : 'utf-8'), type: type.toLowerCase() };
+    const bytes = decodeBytes(data);
+    return { bytes: base64 ? Buffer.from(bytes.toString('latin1'), 'base64') : bytes, type: type.toLowerCase() };
   }
 
   if (/^https:/i.test(src)) {
@@ -26,8 +47,7 @@ export async function readImage(src: string, fetchUrl: (url: string) => Promise<
     if (!response.ok) throw new Error(`The image could not be loaded (${response.status})`);
     const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!type.startsWith('image/')) throw new Error('This is not an image');
-    if (Number(response.headers.get('content-length') ?? 0) > MAX_SIZE) throw new Error('The image is too large');
-    return { bytes: Buffer.from(await response.arrayBuffer()), type };
+    return { bytes: await readBody(response), type };
   }
 
   const filePath = /^file:/i.test(src) ? fileURLToPath(src) : pathOfMdFileUrl(src);

@@ -28,16 +28,20 @@ const ATTRIBUTES = [
 ];
 
 /** CSS that can load something, or that hides such text behind an escape */
-const LOADS = /\\|@import|\b(url|src|image|image-set|cross-fade|element)\s*\(/i;
+const LOAD = /\\|@import|\b(url|src|image|image-set|cross-fade|element)\s*\(/i;
+
+/** An address in the SVG itself, such as that of a gradient, loads nothing */
+const LOCAL = /url\(\s*(['"]?)#[^'"()\\]*\1\s*\)/gi;
+const loads = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
 
 const purify = createDOMPurify(window);
 purify.addHook('uponSanitizeElement', (node, data) => {
-  if (data.tagName === 'style' && LOADS.test(node.textContent ?? '')) node.parentNode?.removeChild(node);
+  if (data.tagName === 'style' && loads(node.textContent ?? '')) node.parentNode?.removeChild(node);
 });
 purify.addHook('uponSanitizeAttribute', (node, data) => {
   const isLink = data.attrName === 'href' || data.attrName === 'xlink:href';
   if (isLink && node.nodeName.toLowerCase() === 'use') data.keepAttr = data.attrValue.trim().startsWith('#');
-  if (!isLink && LOADS.test(data.attrValue)) data.keepAttr = false;
+  if (!isLink && loads(data.attrValue)) data.keepAttr = false;
   if (data.attrName === 'target' && data.attrValue === '_blank') data.forceKeepAttr = true;
 });
 

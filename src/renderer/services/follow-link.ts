@@ -110,7 +110,11 @@ async function followLink(href: string, destination: Destination, source: LinkSo
   const basePath = source.linkBase ?? source.documentPath;
   const target = getLinkTarget(href, basePath);
 
-  if (target.kind === 'heading') return source.showHeading(target.fragment);
+  if (target.kind === 'heading') {
+    // In an SVG this is a place in the SVG, not in the document
+    if (!source.linkBase) source.showHeading(target.fragment);
+    return;
+  }
   if (target.kind === 'external') return openExternalLink(target.url);
   if (target.kind === 'unsupported') {
     console.warn('MarkRead does not open this kind of link:', href);
@@ -137,7 +141,8 @@ async function followLink(href: string, destination: Destination, source: LinkSo
     return showFolder(directoryPath, newTab || !source.openDocument, source);
   }
 
-  // An SVG is a drawing, not a text: it gets the view of a diagram, beside the document (issue #34)
+  // An SVG is a drawing, not a text: it gets the view of a diagram, beside the document (issue #34).
+  // That view is a tab, also with Shift: a new window can only open a text.
   if (isSvgFile(filePath)) return openImageInTab(toMdFileUrl(filePath), source.folderId);
 
   if (destination === 'new-window') {
@@ -165,16 +170,21 @@ export function listenForLinks(
 ): () => void {
   // Null when the press was not seen, for example because the page was drawn again after it
   let pressedAt: { x: number; y: number } | null = null;
+  let isShowing = false;
 
   const handleMouseOver = (event: Event) => {
     const e = event as MouseEvent;
     const link = findLink(e.target);
     // The path as people read it: markdown-it percent-encodes addresses
-    if (link) onHover(decodeLinkPath(link.href));
+    if (!link) return;
+    isShowing = true;
+    onHover(decodeLinkPath(link.href));
   };
   const handleMouseOut = (event: Event) => {
     const e = event as MouseEvent;
-    if (findLink(e.target)) onHover(null);
+    if (!findLink(e.target)) return;
+    isShowing = false;
+    onHover(null);
   };
   const handleMouseDown = (event: Event) => {
     const e = event as MouseEvent;
@@ -213,6 +223,6 @@ export function listenForLinks(
     container.removeEventListener('mousedown', handleMouseDown, true);
     container.removeEventListener('click', handleClick);
     container.removeEventListener('auxclick', handleClick);
-    onHover(null);
+    if (isShowing) onHover(null); // Not the address of a link elsewhere
   };
 }

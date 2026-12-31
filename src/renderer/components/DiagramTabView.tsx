@@ -8,7 +8,7 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { listenForLinks, openInNewTab, type LinkSource } from '../services/follow-link';
 import { pathOfMdFileUrl } from '@shared/utils/images';
-import { readSvgText } from '../services/image-actions';
+import { readImage, readSvgText } from '../services/image-actions';
 import { addLinkCopy, createLinkCopy } from '../services/svg-links';
 import { useTabsStore } from '../stores/tabs';
 import './DiagramTabView.css';
@@ -42,6 +42,33 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const [imageState, setImageState] = useState<'loading' | 'shown' | 'failed'>('loading');
+  const [imageSize, setImageSize] = useState<{ width: number; height: number }>();
+  // A file is read afresh: under the same address the browser would show an older version
+  const isFile = !!imageSrc && pathOfMdFileUrl(imageSrc) !== null;
+  const [fileData, setFileData] = useState<string>();
+  const shownSrc = isFile ? fileData : imageSrc;
+
+  useEffect(() => {
+    if (!imageSrc) return;
+    let stopped = false;
+    const read = async () => {
+      if (!isFile) return setImageState((state) => (state === 'failed' ? 'loading' : state)); // Try again
+      try {
+        const data = await readImage(imageSrc);
+        if (stopped) return;
+        setFileData(data);
+        setImageState((state) => (state === 'failed' ? 'loading' : state));
+      } catch {
+        if (!stopped) setImageState('failed');
+      }
+    };
+    read();
+    window.addEventListener('image:refresh', read);
+    return () => {
+      stopped = true;
+      window.removeEventListener('image:refresh', read);
+    };
+  }, [imageSrc, isFile]);
 
   // Read zoom from the tab store (shared with header controls)
   const activeTabId = useTabsStore((state) => state.activeTabId);
@@ -63,12 +90,11 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
     };
     if (!imageSrc) return listenForLinks(container, source, setHoveredLink);
 
-    if (imageState !== 'shown' || !imageRef.current) return;
-    const { naturalWidth: width, naturalHeight: height } = imageRef.current;
+    if (imageState !== 'shown' || !imageSize) return;
     let stop: (() => void) | undefined;
     let stopped = false;
     readSvgText(imageSrc).then((text) => {
-      const copy = text && !stopped ? createLinkCopy(text, { width, height }) : null;
+      const copy = text && !stopped ? createLinkCopy(text, imageSize) : null;
       if (!copy) return;
       stop = addLinkCopy(container, copy, { ...source, linkBase: pathOfMdFileUrl(imageSrc) ?? undefined }, setHoveredLink);
     }).catch((err) => console.error('The links of an image could not be read:', err));
@@ -76,7 +102,7 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
       stopped = true;
       stop?.();
     };
-  }, [documentPath, folderId, imageSrc, imageState]);
+  }, [documentPath, folderId, imageSrc, imageState, imageSize, fileData]);
 
   // Trim SVG to its actual content bounds (removes Mermaid's internal padding)
   useEffect(() => {
@@ -118,7 +144,7 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
       if (!image.naturalWidth || !image.naturalHeight) return null;
       const fit = Math.min((container.width - 40) / image.naturalWidth, (container.height - 40) / image.naturalHeight);
       // Larger than it is, only a drawing stays sharp
-      const isDrawing = /\.svg$/i.test(pathOfMdFileUrl(image.src) ?? '');
+      const isDrawing = image.src.startsWith('data:image/svg+xml');
       return Math.max(10, Math.min(isDrawing ? 2000 : 100, Math.round(fit * 100)));
     }
 
@@ -222,13 +248,18 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
       >
         {imageSrc ? (
           <div className="diagram-tab-view__content diagram-tab-view__content--image" ref={contentRef} style={position}>
-            {imageState === 'failed' ? <p>This image could not be shown.</p> : (
+            {imageState === 'failed' ? <p>This image could not be shown.</p> : shownSrc && (
               <img
                 ref={imageRef}
-                src={imageSrc}
+                src={shownSrc}
                 alt=""
+                style={imageSize} // An SVG without a size of its own would have none here
                 draggable={false}
-                onLoad={() => setImageState('shown')}
+                onLoad={(e) => {
+                  const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
+                  setImageSize({ width, height });
+                  setImageState('shown');
+                }}
                 onError={() => setImageState('failed')}
               />
             )}

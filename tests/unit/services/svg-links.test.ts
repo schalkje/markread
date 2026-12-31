@@ -61,6 +61,13 @@ describe('createLinkCopy', () => {
     expect(copy).not.toContain(trace);
   });
 
+  it('keeps a style that uses a gradient of the SVG itself', () => {
+    const copy = copyOf(`<style>.bg { fill: url(#g) } .off { display: none; fill: url( "#g" ) }</style>${LINK}`);
+    expect(copy).toContain('display: none');
+    expect(copyOf(`<style>.a { fill: url(#g)url(https://x.test/a) }</style>${LINK}`)).not.toContain('x.test');
+    expect(copyOf(`<style>.a { fill: xurl(#g)url(https://x.test/a) }</style>${LINK}`)).not.toContain('x.test');
+  });
+
   it('keeps a style that only draws, and a shape from the file itself', () => {
     const copy = copyOf(`<style>text { font-size: 9px }</style><defs><rect id="r" width="1"/></defs><a href="a.md"><use href="#r"/></a>`);
     expect(copy).toContain('font-size: 9px');
