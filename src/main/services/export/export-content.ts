@@ -22,8 +22,10 @@ const MIME_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
 };
 
-// How a browser reads a tag: a quote only has a meaning right after the equals sign
-const IMAGE_START = /<img(?=[\s/>])/gi;
+// How a browser reads tags: a quote only has a meaning right after the equals sign, and
+// comments and some elements have only text in them. A tag has its name in the second group.
+const TAG_START =
+  /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title)(?=[\s/>])[\s\S]*?(?:<\/\1|$)|<([a-z][^\s/>]*)/gi;
 const ATTRIBUTE = /[\s/]*(=?[^\s/>=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
 const TAG_END = /[\s/]*>/y;
 
@@ -69,26 +71,23 @@ export type ImageSource = { documentPath: string } | 'page' | 'repository';
 export async function embedImages(html: string, source: ImageSource): Promise<string> {
   const parts: Array<string | Promise<string>> = [];
   let end = 0;
-  for (const { index } of html.matchAll(IMAGE_START)) {
-    if (index < end) continue;
-    const tag = readTag(html, index);
+  TAG_START.lastIndex = 0;
+  // Every tag is read, because an attribute or a comment can have the text of an image tag in it
+  for (let match = TAG_START.exec(html); match; match = TAG_START.exec(html)) {
+    const tag = match[2] ? readTag(html, TAG_START.lastIndex) : null;
     if (!tag) continue;
-    parts.push(html.slice(end, index), embedImage(tag, source));
-    end = index + tag.text.length;
+    TAG_START.lastIndex = tag.end;
+    if (match[2].toLowerCase() !== 'img') continue;
+    parts.push(html.slice(end, match.index), embedImage(html.slice(match.index, tag.end), tag.attributes, source));
+    end = tag.end;
   }
   parts.push(html.slice(end));
   return (await Promise.all(parts)).join('');
 }
 
-interface ImageTag {
-  text: string;
-  attributes: Map<string, string>;
-}
-
-/** The image tag that starts here, or null when it does not end */
-function readTag(html: string, start: number): ImageTag | null {
+/** The attributes of the tag whose name ends at `position`, or null when the tag does not end */
+function readTag(html: string, position: number): { attributes: Map<string, string>; end: number } | null {
   const attributes = new Map<string, string>();
-  let position = start + '<img'.length;
   for (;;) {
     ATTRIBUTE.lastIndex = position;
     const match = ATTRIBUTE.exec(html);
@@ -99,10 +98,14 @@ function readTag(html: string, start: number): ImageTag | null {
     position = ATTRIBUTE.lastIndex;
   }
   TAG_END.lastIndex = position;
-  return TAG_END.test(html) ? { text: html.slice(start, TAG_END.lastIndex), attributes } : null;
+  return TAG_END.test(html) ? { attributes, end: TAG_END.lastIndex } : null;
 }
 
-async function embedImage({ text, attributes }: ImageTag, source: ImageSource): Promise<string> {
+async function embedImage(
+  text: string,
+  attributes: Map<string, string>,
+  source: ImageSource
+): Promise<string> {
   const src = attributes.get('src')?.trim();
   if (!src) return text;
 

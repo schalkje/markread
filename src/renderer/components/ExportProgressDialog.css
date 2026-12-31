@@ -72,6 +72,8 @@
 }
 
 .export-progress__warnings {
+  max-height: 40vh;
+  overflow-y: auto;
   margin: 0;
   padding-left: 20px;
   font-size: 13px;

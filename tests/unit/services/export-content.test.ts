@@ -73,6 +73,19 @@ describe('embedImages', () => {
     }
   });
 
+  it('leaves the text of an image tag alone where it is no tag', async () => {
+    for (const html of [
+      '<a title="use <img src=plain.png>">x</a>',
+      '<!-- <img src="plain.png"> -->',
+      '<textarea><img src="plain.png"></textarea>',
+      '<style>/* <img src="plain.png"> */</style>',
+    ]) {
+      const result = await embedImages(`${html}<IMG src="my image.png">`, { documentPath });
+      expect(result.startsWith(html)).toBe(true);
+      expect(result.slice(html.length)).toContain(data('my image.png'));
+    }
+  });
+
   it('leaves alone what is no complete image tag', async () => {
     for (const html of ['<img src="plain.png"', '<imgs src="plain.png">', '<img>', '<img src="">']) {
       expect(await embedImages(html, { documentPath })).toBe(html);

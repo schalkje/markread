@@ -35,7 +35,7 @@ import {
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
 import { embedImages } from './export-content';
-import { createExportWindow, findMissing, pagePolicy } from './export-window';
+import { createExportWindow, findMissing, pagePolicy, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 import { repositoryService } from '../git/repository-service';
@@ -361,14 +361,14 @@ export class FolderExportService extends EventEmitter {
       pdfWindow = createExportWindow();
 
       // Load from temp file
-      await pdfWindow.loadFile(tempHtmlPath);
+      await whilePageLives(pdfWindow, pdfWindow.loadFile(tempHtmlPath));
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
       this.emitProgress(job);
 
       // Wait for content to render
-      await this.waitForContentReady(pdfWindow);
+      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow));
       job.warnings = await findMissing(pdfWindow, renderedFiles.map((file) => file.relativePath));
 
       job.progress.percentComplete = 80;
@@ -376,7 +376,7 @@ export class FolderExportService extends EventEmitter {
       this.emitProgress(job);
 
       // Calculate and inject page numbers into TOC and separator pages
-      await this.injectPageNumbers(pdfWindow, mergedOptions.pageSize, mergedOptions.margins);
+      await whilePageLives(pdfWindow, this.injectPageNumbers(pdfWindow, mergedOptions.pageSize, mergedOptions.margins));
 
       job.progress.percentComplete = 85;
       job.progress.currentStage = 'Generating PDF...';
@@ -385,7 +385,7 @@ export class FolderExportService extends EventEmitter {
       // Generate PDF with page numbering footer
       const showPageNumbers = styling?.footer?.showPageNumbers ?? true;
 
-      const pdfData = await pdfWindow.webContents.printToPDF({
+      const pdfData = await whilePageLives(pdfWindow, pdfWindow.webContents.printToPDF({
         pageSize: mergedOptions.pageSize,
         printBackground: mergedOptions.printBackground,
         margins: {
@@ -402,7 +402,7 @@ export class FolderExportService extends EventEmitter {
             </div>`
           : '<div></div>',
         headerTemplate: '<div></div>',
-      });
+      }));
 
       job.progress.percentComplete = 95;
       job.progress.currentStage = 'Saving file...';
@@ -592,13 +592,13 @@ export class FolderExportService extends EventEmitter {
       // Hidden window for PDF rendering
       pdfWindow = createExportWindow();
 
-      await pdfWindow.loadFile(tempHtmlPath);
+      await whilePageLives(pdfWindow, pdfWindow.loadFile(tempHtmlPath));
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
       this.emitProgress(job);
 
-      await this.waitForContentReady(pdfWindow);
+      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow));
       job.warnings = await findMissing(pdfWindow, [file.relativePath]);
 
       job.progress.percentComplete = 85;
@@ -607,7 +607,7 @@ export class FolderExportService extends EventEmitter {
 
       const showPageNumbers = styling?.footer?.showPageNumbers ?? true;
 
-      const pdfData = await pdfWindow.webContents.printToPDF({
+      const pdfData = await whilePageLives(pdfWindow, pdfWindow.webContents.printToPDF({
         pageSize: mergedOptions.pageSize,
         printBackground: mergedOptions.printBackground,
         margins: {
@@ -624,7 +624,7 @@ export class FolderExportService extends EventEmitter {
             </div>`
           : '<div></div>',
         headerTemplate: '<div></div>',
-      });
+      }));
 
       job.progress.percentComplete = 95;
       job.progress.currentStage = 'Saving file...';

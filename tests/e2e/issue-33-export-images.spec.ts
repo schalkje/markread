@@ -265,6 +265,40 @@ test('a document that sends the page elsewhere does not hold up the export', asy
   await expect(warnings()).toHaveText(['https://example.com/slow.png in README.md']);
 });
 
+test('a page that crashes ends the export with an error', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  await openFolder();
+  await electronApp.evaluate(({ app }) => {
+    app.on('browser-window-created', (_event, window) => {
+      window.webContents.once('did-finish-load', () => window.webContents.forcefullyCrashRenderer());
+    });
+  });
+  const result = await page.evaluate(() => Promise.race([
+    (window as unknown as {
+      exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean }> };
+    }).exportApi.exportToPdf({ htmlContent: '<p>Page</p>' }),
+    new Promise((resolve) => setTimeout(() => resolve('no answer'), 15000)),
+  ]));
+  expect(result).toMatchObject({ success: false, error: { message: 'Export failed: The export page stopped working.' } });
+
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.locator('.title-bar__dropdown').getByText('Export to PDF', { exact: true }).click();
+  await expect(page.getByText('The export page stopped working.')).toBeVisible({ timeout: 15000 });
+  expect(await dialog().count()).toBe(0);
+});
+
+test('AC5: the buttons stay in the window when the names are long', async () => {
+  const images = [1, 2, 3, 4, 5].map((i) => `![](https://127.0.0.1:1/${i}.png?key=${'a1b2'.repeat(300)})`);
+  write(path.join(docs, 'README.md'), `# Readme\n\n${images.join('\n\n')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(await warnings().count()).toBe(5);
+  const box = await dialog().boundingBox();
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(await page.evaluate(() => window.innerHeight));
+  await dialog().getByRole('button', { name: 'Done' }).click();
+});
+
 test('AC7: no warning for an SVG without a size, a lazy or hidden image, one from a slow server, and a diagram', async () => {
   await serverAnswers(await png(102));
   write(path.join(docs, 'README.md'), [

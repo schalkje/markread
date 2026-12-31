@@ -17,7 +17,7 @@ import type {
 } from '../../../shared/types/export';
 import { ExportErrorCode } from '../../../shared/types/export';
 import { embedImages } from './export-content';
-import { createExportWindow, findMissing, pagePolicy } from './export-window';
+import { createExportWindow, findMissing, pagePolicy, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 
@@ -102,17 +102,17 @@ export class PdfExportService extends EventEmitter {
       const html = (await embedImages(htmlContent, 'page'))
         .replace(/^\s*(<!doctype[^>]*>)?/i, (start) => start + pagePolicy());
       await fs.writeFile(tempHtmlPath, '\uFEFF' + html, 'utf-8');
-      await pdfWindow.loadFile(tempHtmlPath);
+      await whilePageLives(pdfWindow, pdfWindow.loadFile(tempHtmlPath));
 
       // Wait for content to finish rendering (including async elements like diagrams)
-      await this.waitForContentReady();
+      await whilePageLives(pdfWindow, this.waitForContentReady());
       job.warnings = await findMissing(pdfWindow, []);
 
       job.progress.percentComplete = 50;
       this.emitProgress(job);
 
       // Generate PDF using Chromium's printToPDF API
-      const pdfData = await pdfWindow.webContents.printToPDF({
+      const pdfData = await whilePageLives(pdfWindow, pdfWindow.webContents.printToPDF({
         pageSize: mergedOptions.pageSize,
         printBackground: mergedOptions.printBackground,
         margins: {
@@ -122,7 +122,7 @@ export class PdfExportService extends EventEmitter {
           left: mergedOptions.margins.left,
         },
         landscape: false,
-      });
+      }));
 
       job.progress.percentComplete = 80;
       this.emitProgress(job);
