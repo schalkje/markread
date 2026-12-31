@@ -42,7 +42,7 @@ Location: `%APPDATA%\MarkRead\settings.json`
     "confirmCloseMultipleTabs": false,
     "defaultLinkBehavior": "replace", // "replace" | "newTab"
     "scrollBehavior": "smooth",     // "smooth" | "instant"
-    "externalLinksBehavior": "browser" // "browser" | "ask" | "copy"
+    "confirmExternalLinks": true    // Ask before a link opens in the browser
   }
 }
 ```
