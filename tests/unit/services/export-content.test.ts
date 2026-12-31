@@ -41,9 +41,9 @@ afterAll(() => {
 
 describe('embedImages', () => {
   it.each(NAMES)('embeds %s, written with encoding and between angle brackets', async (name) => {
-    expect(await embed(`![](${encodeURIComponent(name).replace(/[()]/g, '\\$&')})`)).toContain(data(name));
-    expect(await embed(`![](<${name.replace('%', '%25')}>)`)).toContain(data(name));
-    expect(await embed(`![](<my images/${name.replace('%', '%25')}>)`)).toContain(data(`sub ${name}`));
+    expect(await embed(`![](${encodeURIComponent(name).replace(/\(/g, '%28').replace(/\)/g, '%29')})`)).toContain(data(name));
+    expect(await embed(`![](<${name.replace(/%/g, '%25')}>)`)).toContain(data(name));
+    expect(await embed(`![](<my images/${name.replace(/%/g, '%25')}>)`)).toContain(data(`sub ${name}`));
   });
 
   it('embeds a file whose name really has %20 in it', async () => {

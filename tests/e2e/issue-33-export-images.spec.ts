@@ -103,7 +103,7 @@ async function writeManyNames(): Promise<number[]> {
   for (const [i, name] of NAMES.entries()) {
     write(path.join(docs, name), await png(101 + i));
     write(path.join(docs, 'my images', name), await png(201 + i));
-    lines.push(`\`${name}\``, `![](${encodeURIComponent(name).replace(/[()]/g, '\\$&')})`, `![](<my images/${name.replace('%', '%25')}>)`);
+    lines.push(`\`${name}\``, `![](${encodeURIComponent(name).replace(/\(/g, '%28').replace(/\)/g, '%29')})`, `![](<my images/${name.replace(/%/g, '%25')}>)`);
     widths.push(101 + i, 201 + i);
   }
   write(path.join(docs, 'README.md'), lines.join('\n\n'));
