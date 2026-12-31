@@ -69,7 +69,7 @@ import {
   registerSearchCommands,
   registerApplicationCommands,
 } from '../services/command-service';
-import { generateDirectFileTabId, generateFolderFileTabId, generateRepoFileTabId } from '../utils/tab-id';
+import { ensureUniqueTabId, generateDirectFileTabId, generateFolderFileTabId, generateRepoFileTabId } from '../utils/tab-id';
 import { findDefaultFile } from '@shared/constants/defaultFiles';
 import { removeFromConnectionHistory } from '../utils/connection-history';
 import type { Folder } from '@shared/types/entities';
@@ -2727,9 +2727,9 @@ const AppLayout: React.FC = () => {
     }
 
     // No existing tab found, create new one with appropriate context
-    const tabId = contextFolderId
+    const tabId = ensureUniqueTabId(contextFolderId
       ? generateFolderFileTabId(contextFolderId, filePath)
-      : generateDirectFileTabId(filePath);
+      : generateDirectFileTabId(filePath), tabs);
 
     // Create new tab with deterministic ID
     const newTab = {
@@ -3021,7 +3021,7 @@ const AppLayout: React.FC = () => {
               setShowHome(false); // Hide home page and show file viewer
             } else if (folderId) {
               // Generate deterministic tab ID for this folder file
-              const tabId = generateFolderFileTabId(folderId, firstFilePath);
+              const tabId = ensureUniqueTabId(generateFolderFileTabId(folderId, firstFilePath), tabs);
               // Create new tab
               const fileName = firstFilePath.split(/[/\\]/).pop() || 'Untitled';
               const newTab = {
@@ -3073,7 +3073,7 @@ const AppLayout: React.FC = () => {
             setActiveTab(existingTab.id);
           } else if (folderId) {
             // Generate deterministic tab ID for folder overview
-            const tabId = generateFolderFileTabId(folderId, overviewPath);
+            const tabId = ensureUniqueTabId(generateFolderFileTabId(folderId, overviewPath), tabs);
             const newTab = {
               id: tabId,
               filePath: overviewPath,

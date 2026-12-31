@@ -6,7 +6,7 @@
 
 import { create } from 'zustand';
 import type { Tab, HistoryEntry } from '@shared/types/entities';
-import { generateDirectFileTabId, generateFolderFileTabId, generateRepoFileTabId } from '../utils/tab-id';
+import { ensureUniqueTabId, generateDirectFileTabId, generateFolderFileTabId, generateRepoFileTabId } from '../utils/tab-id';
 import { useFoldersStore } from './folders';
 
 interface TabsState {
@@ -633,9 +633,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     }
 
     // The derived id may still belong to a tab that navigated elsewhere; keep ids unique
-    if (tabs.has(tabId)) {
-      tabId = `${tabId}-${Date.now()}`;
-    }
+    tabId = ensureUniqueTabId(tabId, tabs);
 
     // Get file name from path
     const fileName = filePath.split(/[/\\]/).pop() || 'Untitled';

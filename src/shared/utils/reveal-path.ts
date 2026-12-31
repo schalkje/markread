@@ -33,18 +33,19 @@ function isInFolder(filePath: string, folderPath: string): boolean {
 }
 
 /**
- * The open folder whose tree shows a file. A tab opened through a link keeps the
- * folder the link was in, so when the file is not in that folder, the innermost
- * open local folder that holds it is used. Without one, the tab's folder stays.
+ * The open folder whose tree shows a file, or null when no open folder does.
+ * The folder of the tab is only a preference: a tab opened through a link keeps the
+ * folder the link was in, and a tab can outlive its folder. Otherwise it is the
+ * innermost open local folder that holds the file.
  */
-export function findRevealFolderId(folders: RevealFolder[], tabFolderId: string, filePath: string): string {
+export function findRevealFolderId(folders: RevealFolder[], tabFolderId: string, filePath: string): string | null {
   const own = folders.find((f) => f.id === tabFolderId);
-  if (!own || own.type === 'repository' || isInFolder(filePath, own.path)) return tabFolderId;
+  if (own && (own.type === 'repository' || isInFolder(filePath, own.path))) return own.id;
 
   const holders = folders
     .filter((f) => f.type === 'local' && isInFolder(filePath, f.path))
     .sort((a, b) => b.path.length - a.path.length);
-  return holders[0]?.id ?? tabFolderId;
+  return holders[0]?.id ?? null;
 }
 
 /**

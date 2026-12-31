@@ -70,8 +70,16 @@ describe('findRevealFolderId', () => {
     expect(findRevealFolderId(folders, 'a', 'c:/work/b/Sub/x.md')).toBe('b-sub');
   });
 
-  it('keeps the folder of the tab when no open folder holds the file', () => {
-    expect(findRevealFolderId(folders, 'a', 'C:\\work\\B2\\x.md')).toBe('a');
+  it('finds a folder for a tab whose own folder was closed', () => {
+    expect(findRevealFolderId(folders, 'closed', 'C:\\work\\B\\x.md')).toBe('b');
+  });
+
+  it('keeps the repository of a repository tab', () => {
     expect(findRevealFolderId(folders, 'repo', 'docs/x.md')).toBe('repo');
+  });
+
+  it('gives null when no open folder holds the file', () => {
+    expect(findRevealFolderId(folders, 'a', 'C:\\work\\B2\\x.md')).toBeNull();
+    expect(findRevealFolderId(folders, 'closed', 'C:\\other\\x.md')).toBeNull();
   });
 });

@@ -78,7 +78,7 @@ test.beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-37-'));
   folderA = path.join(root, 'Folder A');
   folderB = path.join(root, 'Folder B');
-  write(path.join(folderA, 'README.md'), '# Readme A\n');
+  write(path.join(folderA, 'README.md'), '# Readme A\n\n[To B](../Folder%20B/sub/second-page.md)\n');
   write(path.join(folderA, 'aaa', 'kept.md'), '# Kept\n');
   // Enough files to push the revealed one out of view. Files sort before folders.
   for (let i = 1; i <= 60; i++) {
@@ -251,4 +251,41 @@ test('a reveal the user moved away from does not happen later', async () => {
   await page.waitForTimeout(500);
   await expect(row(path.join(folderB, 'sub'))).toHaveCount(1);
   await expect(row(secondFile)).toHaveCount(0);
+});
+
+test('a revealed tab that moved to another folder is not replaced by a new tab', async () => {
+  await openFolderB();
+  await tab('README').first().click();
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder A');
+  // The only tab of folder A navigates to a page of folder B
+  await page.locator('.markdown-viewer__buffer--active a', { hasText: 'To B' }).click();
+  await expect(page.locator('.markdown-viewer__buffer--active h1')).toHaveText('Second');
+  await reveal('second-page');
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder B');
+  await expect(row(secondFile)).toBeInViewport();
+
+  // Folder A has no tabs now, so selecting it opens its first document again
+  await page.locator('.folder-switcher__button').click();
+  await page.locator('.folder-switcher__dropdown .folder-switcher__item', { hasText: 'Folder A' }).click();
+  await expect(page.locator('.markdown-viewer__buffer--active h1')).toHaveText('Readme A');
+  await expect(tab('README')).toHaveCount(2);
+  await expect(tab('second-page')).toHaveCount(1);
+});
+
+test('AC3: reveals a tab whose own folder was closed in another open folder', async () => {
+  const inner = path.join(folderA, "zz it's nested");
+  await openFolder(inner, async () => {
+    await page.locator('.folder-switcher__button').click();
+    await page.locator('.folder-switcher__add', { hasText: 'Open Folder' }).click();
+  });
+  await expect(tab('target-page')).toHaveCount(1);
+  await page.locator('.folder-switcher__button').click();
+  await page.locator('.folder-switcher__dropdown .folder-switcher__item', { hasText: "zz it's nested" })
+    .locator('.folder-switcher__close').click();
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder A');
+  await expect(tab('target-page')).toHaveCount(1);
+
+  await reveal('target-page');
+  await expect(row(nestedFile)).toBeInViewport();
+  await expect(row(nestedFile)).toHaveClass(/file-tree-item--selected/);
 });

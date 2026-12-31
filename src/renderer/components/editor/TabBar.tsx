@@ -144,8 +144,8 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
   const handleContextMenuRevealInSidebar = (tabId: string) => {
     const tab = tabs.find(t => t.id === tabId);
     if (tab && tab.filePath) {
-      // A tab opened through a link belongs to the folder of the link; reveal the file
-      // in the open folder that holds it (issue #37)
+      // Reveal the file in the open folder that holds it, which is not always the folder
+      // of the tab (issue #37). Without one, only the tab is activated.
       const folderId = tab.folderId ? findRevealFolderId(folders, tab.folderId, tab.filePath) : null;
       let revealTabId = tabId;
       if (folderId && folderId !== tab.folderId) {
@@ -161,9 +161,11 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
       handleTabClick(revealTabId);
 
       // Dispatch event to reveal file in sidebar
-      window.dispatchEvent(new CustomEvent('reveal-in-sidebar', {
-        detail: { filePath: tab.filePath, folderId }
-      }));
+      if (folderId) {
+        window.dispatchEvent(new CustomEvent('reveal-in-sidebar', {
+          detail: { filePath: tab.filePath, folderId }
+        }));
+      }
     }
     setContextMenu(null);
   };
