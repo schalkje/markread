@@ -128,6 +128,7 @@ const AppLayout: React.FC = () => {
   type ToastMessage = { message: string; type: 'info' | 'warning' | 'error' | 'success' };
   const [toast, setShownToast] = useState<(ToastMessage & { id: number }) | null>(null);
   const lastToastIdRef = useRef(0);
+  const failedFolderRef = useRef<string | null>(null); // The active folder, when it could not be opened
   // Each message has its own id, so one that fades out cannot take the next one with it (issue #32)
   const setToast = useCallback((message: ToastMessage) => {
     setShownToast({ ...message, id: ++lastToastIdRef.current });
@@ -2170,6 +2171,10 @@ const AppLayout: React.FC = () => {
     // Update the previous folders ref
     previousFoldersRef.current = folders;
 
+    // Try a folder that failed to open again only when the user goes back to it (issue #32)
+    if (failedFolderRef.current === activeFolderId) return;
+    failedFolderRef.current = null;
+
     // If the active folder has no tabs and we should create one
     // Don't create if:
     // - We're already initializing this folder
@@ -2190,7 +2195,9 @@ const AppLayout: React.FC = () => {
       // Skip repositories - they handle tab creation differently
       const activeFolder = folders.find(f => f.id === activeFolderId);
       if (activeFolder && activeFolder.type !== 'repository') {
-        handleFolderOpened(activeFolder.path).finally(() => {
+        handleFolderOpened(activeFolder.path).then((opened) => {
+          if (!opened) failedFolderRef.current = activeFolderId;
+        }).finally(() => {
           // Remove from initializing set after tab is created
           initializingFoldersRef.current.delete(activeFolderId);
         });
@@ -2937,10 +2944,10 @@ const AppLayout: React.FC = () => {
 
   /**
    * Open the first document of a folder that is in the store, for every way to open one.
-   * A failure is shown to the user. A folder that cannot be read is not kept; when only its
-   * first document cannot be read, the folder opens with its overview (issue #32).
+   * A failure is shown to the user, and gives false. When only its first document cannot be
+   * read, the folder opens with its overview (issue #32).
    */
-  const handleFolderOpened = async (openedPath: string): Promise<void> => {
+  const handleFolderOpened = async (openedPath: string): Promise<boolean> => {
     const { folders, activeFolderId: currentActiveFolderId } = useFoldersStore.getState();
     // The same folder can be written differently, for example in the recent items (issue #32)
     const addedFolder = folders.find(f => isSameFilePath(f.path, openedPath));
@@ -3032,7 +3039,7 @@ const AppLayout: React.FC = () => {
           : undefined;
 
         // The user can close the folder while it is being read (issue #32)
-        if (folderId && !useFoldersStore.getState().folders.some((f) => f.id === folderId)) return;
+        if (folderId && !useFoldersStore.getState().folders.some((f) => f.id === folderId)) return true;
 
         // A document is only shown when it has or gets a tab
         const shownPath = firstFilePath && !unreadable ? firstFilePath : `${folderPath}/[Folder Overview]`;
@@ -3198,14 +3205,30 @@ const AppLayout: React.FC = () => {
 
     if (problem) {
       setToast({ message: problem, type: 'error' });
-      const { tabs, getActiveTab } = useTabsStore.getState();
-      if (addedFolder?.type === 'local' && !Array.from(tabs.values()).some((t) => t.folderId === addedFolder.id)) {
-        const { removeFolder, setActiveFolder } = useFoldersStore.getState();
-        removeFolder(addedFolder.id);
-        const folderOfTab = getActiveTab()?.folderId;
-        if (folderOfTab) setActiveFolder(folderOfTab);
-      }
     }
+    return !problem;
+  };
+
+  /**
+   * Make a local folder the active one, adding it when it is not open, and open its first
+   * document. When that fails, the folders are as they were before (issue #32).
+   */
+  const addAndOpenFolder = async (newFolder: Folder) => {
+    const { addFolder, activeFolderId: previousFolderId } = useFoldersStore.getState();
+    const openedFolder = findOpenFolder(newFolder.path);
+    const folder = openedFolder ?? newFolder;
+    if (initializingFoldersRef.current.has(folder.id)) return; // It is being opened already
+
+    // Before the folder becomes active: an active folder without tabs opens its first document too
+    initializingFoldersRef.current.add(folder.id);
+    addFolder(folder);
+    if (await handleFolderOpened(folder.path)) return;
+
+    const { folders, activeFolderId, removeFolder } = useFoldersStore.getState();
+    if (activeFolderId === folder.id && (!previousFolderId || folders.some((f) => f.id === previousFolderId))) {
+      useFoldersStore.setState({ activeFolderId: previousFolderId });
+    }
+    if (!openedFolder) removeFolder(folder.id);
   };
 
   /** Show one system dialog at a time, and report a failure (issue #32) */
@@ -3263,7 +3286,6 @@ const AppLayout: React.FC = () => {
 
   /** Let the user choose a folder. Its first document opens, unless the folder already has a tab. */
   const openFolder = () => chooseAndOpen(pickFolder, async (folderPath) => {
-    const { addFolder } = useFoldersStore.getState();
     const openedFolder = findOpenFolder(folderPath);
     const folder = openedFolder ?? createLocalFolder(folderPath);
     const getFolderTabs = () =>
@@ -3272,7 +3294,7 @@ const AppLayout: React.FC = () => {
     const isOverview = (tab: Tab) => tab.filePath.endsWith('/[Folder Overview]');
     const openTab = getFolderTabs().find((t) => !isOverview(t));
     if (openTab) {
-      addFolder(folder); // Makes the open folder the active one
+      useFoldersStore.getState().setActiveFolder(folder.id);
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
       // Its file can have changed while another document was showing
       const { filePath } = openTab;
@@ -3285,12 +3307,7 @@ const AppLayout: React.FC = () => {
       return;
     }
 
-    if (initializingFoldersRef.current.has(folder.id)) return; // It is being opened already
-
-    // Before the folder becomes active: an active folder without tabs opens its first document too
-    initializingFoldersRef.current.add(folder.id);
-    addFolder(folder);
-    await handleFolderOpened(folder.path);
+    await addAndOpenFolder(folder);
     const { getActiveTab, removeTab } = useTabsStore.getState();
     const shownTab = getActiveTab();
     if (shownTab?.folderId === folder.id && !isOverview(shownTab)) {
@@ -3938,7 +3955,7 @@ const AppLayout: React.FC = () => {
               onOpenFile={openFile}
               onOpenFolder={openFolder}
               onFileOpened={handleFileOpened}
-              onFolderOpened={handleFolderOpened}
+              onFolderOpened={addAndOpenFolder}
               onConnectRepository={() => setShowRepoConnect(true)}
               onRepositoryConnected={async (connectedRepository) => {
                 // Same logic as RepoConnectDialog's onConnected

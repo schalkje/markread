@@ -211,7 +211,7 @@ test('AC7: a folder or file that cannot be opened gives an error message', async
 });
 
 /** Replace the answer of one call to the main process for one path */
-async function mainAnswers(channel: string, key: string, value: string, answer: { delayMs?: number; error?: string }): Promise<void> {
+async function mainAnswers(channel: string, key: string, value: string | number, answer: { delayMs?: number; error?: string }): Promise<void> {
   await electronApp.evaluate(({ ipcMain }, { channel, key, value, answer }) => {
     type Handler = (event: unknown, payload: Record<string, unknown>) => Promise<unknown>;
     const original = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers.get(channel)!;
@@ -259,17 +259,21 @@ test('AC6: a folder opened from the recent items is not opened again', async () 
   expect(await openFolderNames()).toEqual(['Folder B']);
 });
 
-test('AC6: a folder that is open without tabs gets one tab', async () => {
+/** Folders A and B are open, and B is active. The only tab of A followed a link to B, and moved there. */
+async function folderAWithoutTabs(): Promise<void> {
   await dialogReturns(folderB);
   await fileMenu('Open Folder');
   await expectFolderBOpen();
-  // The only tab of folder A follows a link to folder B, and moves there when it is revealed
   await tabs().first().click();
   await page.locator('.markdown-viewer__buffer--active a', { hasText: 'To B' }).click();
   await expect(heading()).toHaveText('Other B');
   await activeTab().click({ button: 'right' });
   await page.getByTestId('tab-context-menu-reveal-in-sidebar').click();
   await expect(folderName()).toContainText('Folder B');
+}
+
+test('AC6: a folder that is open without tabs gets one tab', async () => {
+  await folderAWithoutTabs();
 
   await dialogReturns(folderA);
   await fileMenu('Open Folder');
@@ -566,4 +570,39 @@ test('AC7: a folder that is closed while it loads stays closed', async () => {
   await page.waitForTimeout(4000);
   await expect(tabs()).toHaveCount(0);
   await expect(page.locator('.folder-opener__button')).toBeVisible();
+});
+
+test('AC7: a folder that was open stays open when it cannot be opened again', async () => {
+  await folderAWithoutTabs();
+  await mainAnswers('file:getFolderTree', 'maxDepth', 5, { error: 'EBUSY' }); // Reading it for its first document
+  await dialogReturns(folderA);
+  await fileMenu('Open Folder');
+  await expect(page.locator('.toast--error')).toContainText('EBUSY');
+  await expect(folderName()).toContainText('Folder B');
+  await expect(heading()).toHaveText('Other B');
+  expect(await openFolderNames()).toEqual(['Folder A', 'Folder B']);
+
+  await page.locator('.toast__close').click();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await page.locator('.folder-switcher__button').click();
+  await page.locator('.folder-switcher__item-name', { hasText: 'Folder A' }).click();
+  await expect(page.locator('.toast--error')).toContainText('EBUSY');
+  expect(await openFolderNames()).toEqual(['Folder A', 'Folder B']);
+});
+
+test('AC7: a folder that cannot be opened from Home leaves the active folder as it was', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await page.locator('.tab--home').click();
+  await expect(page.locator('.folder-opener__button')).toBeVisible();
+
+  await mainAnswers('file:getFolderTree', 'maxDepth', 5, { error: 'EBUSY' });
+  const folderC = path.join(root, 'Folder C');
+  write(path.join(folderC, 'README.md'), '# Readme C\n');
+  await dialogReturns(folderC);
+  await fileMenu('Open Folder');
+  await expect(page.locator('.toast--error')).toContainText('EBUSY');
+  await expect(folderName()).toContainText('Folder B');
+  expect(await openFolderNames()).toEqual(['Folder A', 'Folder B']);
 });
