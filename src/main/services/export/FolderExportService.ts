@@ -34,6 +34,8 @@ import {
   createExportExclusionFilter,
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
+import { REMOVE_NAMES_SCRIPT } from './export-content';
+import { createExportWindow, findMissing, loadExportPage, pagePolicy, runInPage, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 import { repositoryService } from '../git/repository-service';
@@ -282,12 +284,8 @@ export class FolderExportService extends EventEmitter {
           : await fs.readFile(file.path, 'utf-8');
         file.content = content;
         const rawHtml = this.md.render(content);
-        // Resolve image paths (skip for repository exports as images are remote),
-        // prefix header IDs for uniqueness, and transform links
-        let processedHtml = isRepositoryExport
-          ? rawHtml
-          : await this.resolveImagePaths(rawHtml, path.dirname(file.path));
-        processedHtml = this.prefixHeaderIds(processedHtml, i);
+        // Prefix header IDs for uniqueness, and transform links
+        let processedHtml = this.prefixHeaderIds(rawHtml, i);
         processedHtml = this.transformLinks(processedHtml, i, file, filePathMap);
         file.renderedHtml = processedHtml;
         renderedFiles.push(file);
@@ -358,32 +356,28 @@ export class FolderExportService extends EventEmitter {
       await fs.writeFile(tempHtmlPath, combinedHtml, 'utf-8');
 
       // Create hidden window for PDF rendering
-      pdfWindow = new BrowserWindow({
-        show: false,
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see resolveImagePaths)
-        },
-      });
+      pdfWindow = createExportWindow();
 
       // Load from temp file
-      await pdfWindow.loadFile(tempHtmlPath);
+      await loadExportPage(pdfWindow, tempHtmlPath, (index) => {
+        const file = index === null ? undefined : renderedFiles[index];
+        return isRepositoryExport || !file ? 'repository' : { documentPath: file.path };
+      }, job.id);
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
       this.emitProgress(job);
 
       // Wait for content to render
-      await this.waitForContentReady(pdfWindow);
+      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow));
+      job.warnings = await findMissing(pdfWindow, renderedFiles.map((file) => file.relativePath));
 
       job.progress.percentComplete = 80;
       job.progress.currentStage = 'Calculating page numbers...';
       this.emitProgress(job);
 
       // Calculate and inject page numbers into TOC and separator pages
-      await this.injectPageNumbers(pdfWindow, mergedOptions.pageSize, mergedOptions.margins);
+      await whilePageLives(pdfWindow, this.injectPageNumbers(pdfWindow, mergedOptions.pageSize, mergedOptions.margins));
 
       job.progress.percentComplete = 85;
       job.progress.currentStage = 'Generating PDF...';
@@ -392,7 +386,7 @@ export class FolderExportService extends EventEmitter {
       // Generate PDF with page numbering footer
       const showPageNumbers = styling?.footer?.showPageNumbers ?? true;
 
-      const pdfData = await pdfWindow.webContents.printToPDF({
+      const pdfData = await whilePageLives(pdfWindow, pdfWindow.webContents.printToPDF({
         pageSize: mergedOptions.pageSize,
         printBackground: mergedOptions.printBackground,
         margins: {
@@ -409,7 +403,7 @@ export class FolderExportService extends EventEmitter {
             </div>`
           : '<div></div>',
         headerTemplate: '<div></div>',
-      });
+      }));
 
       job.progress.percentComplete = 95;
       job.progress.currentStage = 'Saving file...';
@@ -538,8 +532,7 @@ export class FolderExportService extends EventEmitter {
 
       // Render markdown server-side using the shared markdown-it instance
       const rawHtml = this.md.render(content);
-      let processedHtml = await this.resolveImagePaths(rawHtml, fileDir);
-      processedHtml = this.prefixHeaderIds(processedHtml, 0);
+      let processedHtml = this.prefixHeaderIds(rawHtml, 0);
       // No cross-file link transformation for single-file export; preserve
       // anchor links by prefixing them with the document anchor so they keep
       // working inside the combined document.
@@ -597,23 +590,16 @@ export class FolderExportService extends EventEmitter {
       await fs.writeFile(tempHtmlPath, combinedHtml, 'utf-8');
 
       // Hidden window for PDF rendering
-      pdfWindow = new BrowserWindow({
-        show: false,
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see resolveImagePaths)
-        },
-      });
+      pdfWindow = createExportWindow();
 
-      await pdfWindow.loadFile(tempHtmlPath);
+      await loadExportPage(pdfWindow, tempHtmlPath, () => ({ documentPath: filePath }), job.id);
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
       this.emitProgress(job);
 
-      await this.waitForContentReady(pdfWindow);
+      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow));
+      job.warnings = await findMissing(pdfWindow, [file.relativePath]);
 
       job.progress.percentComplete = 85;
       job.progress.currentStage = 'Generating PDF...';
@@ -621,7 +607,7 @@ export class FolderExportService extends EventEmitter {
 
       const showPageNumbers = styling?.footer?.showPageNumbers ?? true;
 
-      const pdfData = await pdfWindow.webContents.printToPDF({
+      const pdfData = await whilePageLives(pdfWindow, pdfWindow.webContents.printToPDF({
         pageSize: mergedOptions.pageSize,
         printBackground: mergedOptions.printBackground,
         margins: {
@@ -638,7 +624,7 @@ export class FolderExportService extends EventEmitter {
             </div>`
           : '<div></div>',
         headerTemplate: '<div></div>',
-      });
+      }));
 
       job.progress.percentComplete = 95;
       job.progress.currentStage = 'Saving file...';
@@ -1135,7 +1121,7 @@ export class FolderExportService extends EventEmitter {
       const anchor = `doc-${index}`;
 
       documentSections.push(`
-        <div class="document-section" id="${anchor}">
+        <div class="document-section" id="${anchor}" data-export-section="${jobId}:${index}">
           <div class="document-header">
             <h1 class="document-title">${this.escapeHtml(file.title)}</h1>
             <p class="document-path">${this.escapeHtml(file.relativePath)}</p>
@@ -1151,6 +1137,7 @@ export class FolderExportService extends EventEmitter {
 <html>
 <head>
   <meta charset="utf-8">
+  ${pagePolicy(jobId)}
   <style>
     /* ============================================
        MarkRead Export Theme
@@ -2011,8 +1998,9 @@ export class FolderExportService extends EventEmitter {
   ${toc}
   ${documentSections.join('\n')}
   ${this.generateBrokenLinksFootnote(files)}
-  <script src="markread-mermaid-${jobId}.min.js"></script>
-  <script>
+  <script nonce="${jobId}">${REMOVE_NAMES_SCRIPT}</script>
+  <script nonce="${jobId}" src="markread-mermaid-${jobId}.min.js"></script>
+  <script nonce="${jobId}">
     try {
       if (typeof mermaid !== 'undefined') {
         mermaid.initialize({ startOnLoad: false, theme: 'default' });
@@ -2051,7 +2039,7 @@ export class FolderExportService extends EventEmitter {
           resolve();
           return;
         }
-        window.webContents.executeJavaScript('window.__mermaidReady === true')
+        runInPage(window, 'window.__mermaidReady === true')
           .then((ready) => {
             if (ready) {
               // Small additional delay for rendering to settle
@@ -2174,6 +2162,7 @@ export class FolderExportService extends EventEmitter {
       jobId: job.id,
       status: job.status,
       progress: { ...job.progress },
+      warnings: job.warnings,
       error: job.error,
     });
   }
@@ -2191,6 +2180,7 @@ export class FolderExportService extends EventEmitter {
         ? job.completedAt.getTime() - job.startedAt.getTime()
         : 0,
       filesProcessed: job.progress.filesProcessed,
+      warnings: job.warnings?.length,
       error: job.error ? { code: job.error.code, message: job.error.message } : undefined,
     });
   }
@@ -2240,73 +2230,6 @@ export class FolderExportService extends EventEmitter {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
-  }
-
-  /**
-   * Inline local images referenced from the markdown into the HTML as
-   * base64 data: URIs. This avoids relying on `webSecurity: false` in the
-   * offscreen export window, since cross-origin file:// loads from a
-   * data:/file: temp document are otherwise blocked by Chromium.
-   */
-  private async resolveImagePaths(html: string, fileDir: string): Promise<string> {
-    const imgRegex = /(<img\s[^>]*src=["'])([^"']+)(["'][^>]*>)/gi;
-    const matches: { match: string; prefix: string; src: string; suffix: string; index: number }[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = imgRegex.exec(html)) !== null) {
-      matches.push({ match: m[0], prefix: m[1], src: m[2], suffix: m[3], index: m.index });
-    }
-    if (matches.length === 0) return html;
-
-    const replacements = await Promise.all(matches.map(async (entry) => {
-      const { src } = entry;
-      if (/^(https?:|data:)/i.test(src)) {
-        return { ...entry, replacement: entry.match };
-      }
-      let absolutePath: string;
-      if (/^file:/i.test(src)) {
-        try {
-          absolutePath = path.normalize(
-            decodeURIComponent(src.replace(/^file:\/\/\//i, '').replace(/^file:\/\//i, ''))
-          );
-        } catch {
-          return { ...entry, replacement: entry.match };
-        }
-      } else {
-        absolutePath = path.resolve(fileDir, src);
-      }
-      try {
-        const data = await fs.readFile(absolutePath);
-        const mime = this.mimeTypeFromExtension(path.extname(absolutePath));
-        const dataUri = `data:${mime};base64,${data.toString('base64')}`;
-        return { ...entry, replacement: `${entry.prefix}${dataUri}${entry.suffix}` };
-      } catch {
-        // Leave the original tag intact if the image can't be read; it will
-        // simply render as a broken image, matching previous behavior.
-        return { ...entry, replacement: entry.match };
-      }
-    }));
-
-    let out = html;
-    for (let i = replacements.length - 1; i >= 0; i--) {
-      const r = replacements[i];
-      out = out.slice(0, r.index) + r.replacement + out.slice(r.index + r.match.length);
-    }
-    return out;
-  }
-
-  private mimeTypeFromExtension(ext: string): string {
-    switch (ext.toLowerCase()) {
-      case '.png': return 'image/png';
-      case '.jpg':
-      case '.jpeg': return 'image/jpeg';
-      case '.gif': return 'image/gif';
-      case '.webp': return 'image/webp';
-      case '.svg': return 'image/svg+xml';
-      case '.bmp': return 'image/bmp';
-      case '.ico': return 'image/x-icon';
-      case '.avif': return 'image/avif';
-      default: return 'application/octet-stream';
-    }
   }
 
   /**

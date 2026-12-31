@@ -200,6 +200,7 @@ const AppLayout: React.FC = () => {
     currentError: exportError,
     progress: exportProgress,
     status: exportStatus,
+    warnings: exportWarnings,
     exportCurrentPage,
     exportFolder,
     exportFile,
@@ -4858,6 +4859,7 @@ const AppLayout: React.FC = () => {
         visible={showExportProgress}
         progress={exportProgress}
         status={exportStatus}
+        warnings={exportWarnings}
         onCancel={cancelExport}
         onClose={dismissExportProgress}
         onOpenFile={openExportedFile}

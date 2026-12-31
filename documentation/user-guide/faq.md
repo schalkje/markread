@@ -88,13 +88,14 @@ Not currently. Only Mermaid diagrams are supported in the MVP.
 
 ### Can I export to PDF?
 
-Yes! Use `Ctrl+P` to print, then "Save as PDF" in the print dialog.
+Yes! Use **File > Export to PDF** for the current document, or **File > Export Folder to PDF** for all documents in the folder.
 
 **Features**:
 - Preserves syntax highlighting
-- Includes Mermaid diagrams
-- Respects light/dark theme
+- Includes images and Mermaid diagrams
 - Customizable margins and page breaks
+
+If an image or a diagram could not be included, for example because the image file no longer exists, the PDF is still made. The dialog then names what is missing and the document it is in. Images of documents in a remote repository are not included yet.
 
 See [Advanced Features](advanced-features.md#export-and-print).
 

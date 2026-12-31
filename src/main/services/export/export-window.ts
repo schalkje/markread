@@ -1,0 +1,92 @@
+/**
+ * The hidden window an export makes its PDF from. Its page has documents that others
+ * may have written, so it cannot load files of this computer or go to another page.
+ */
+
+import { BrowserWindow } from 'electron';
+import type { ExportWarning } from '../../../shared/types/export';
+import {
+  FIND_MISSING_SCRIPT,
+  ImageReader,
+  listImagesScript,
+  setImageScript,
+  toWarnings,
+  type ImageSource,
+  type MissingItem,
+  type PageImage,
+} from './export-content';
+
+const crashes = new WeakMap<BrowserWindow, Promise<never>>();
+
+export function createExportWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      offscreen: true,
+      webSecurity: true, // Images are inlined as base64 data: URIs (see loadExportPage)
+    },
+  });
+  // A script that runs in a page never ends when the page is replaced
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+
+  const crash = new Promise<never>((_resolve, reject) => {
+    window.webContents.once('render-process-gone', () => reject(new Error('The export page stopped working.')));
+  });
+  crash.catch(() => { /* handled by whoever waits for the page */ });
+  crashes.set(window, crash);
+  return window;
+}
+
+/**
+ * The policy for the head of the page: images as data or from https, and only the
+ * scripts with this nonce, or none. A document cannot change where the page finds them.
+ */
+export function pagePolicy(nonce?: string): string {
+  const scripts = nonce ? `'nonce-${nonce}'` : "'none'";
+  const policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: https:; "
+    + `script-src ${scripts}; base-uri 'none'`;
+  return `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
+}
+
+/**
+ * Wait for something the page does, and fail when the page crashes, also when it did
+ * before. Without this the export would wait forever: a crashed page never answers.
+ */
+export function whilePageLives<T>(window: BrowserWindow, work: Promise<T>): Promise<T> {
+  return Promise.race([work, crashes.get(window)!]);
+}
+
+/** Run a script in the page. The one of webContents itself waits until all images are loaded. */
+export function runInPage<T>(window: BrowserWindow, script: string): Promise<T> {
+  return whilePageLives(window, window.webContents.mainFrame.executeJavaScript(script) as Promise<T>);
+}
+
+/**
+ * Load the page, and put the files of its images in it, which it may not load itself.
+ * The browser says which images there are, so nothing has to read HTML the way it does.
+ */
+export async function loadExportPage(
+  window: BrowserWindow,
+  htmlPath: string,
+  sourceOf: (document: number | null) => ImageSource,
+  sectionMark = ''
+): Promise<void> {
+  // Not until everything is loaded: an image on a slow site would hold up the export
+  await whilePageLives(window, new Promise<void>((resolve, reject) => {
+    window.webContents.once('dom-ready', () => resolve());
+    window.loadFile(htmlPath).catch(reject);
+  }));
+  const images = await runInPage<PageImage[]>(window, listImagesScript(sectionMark));
+  const reader = new ImageReader();
+  for (const [index, { src, document }] of images.entries()) {
+    const data = await reader.read(src, sourceOf(document));
+    if (data) await runInPage(window, setImageScript(index, data));
+  }
+}
+
+/** What does not show in the page; `documents` has the path of each section */
+export async function findMissing(window: BrowserWindow, documents: string[]): Promise<ExportWarning[]> {
+  return toWarnings(await runInPage<MissingItem[]>(window, FIND_MISSING_SCRIPT), documents);
+}
