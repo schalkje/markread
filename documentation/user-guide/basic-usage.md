@@ -12,7 +12,7 @@ There are multiple ways to open a folder in MarkRead:
 
 **Method 1: Keyboard Shortcut**
 ```
-Press Ctrl+O → Select folder → Click "Select Folder"
+Press Ctrl+Shift+O → Select folder → Click "Select Folder"
 ```
 
 **Method 2: Menu Button**

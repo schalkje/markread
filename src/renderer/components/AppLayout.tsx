@@ -9,6 +9,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTabsStore } from '../stores/tabs';
 import { useFoldersStore } from '../stores/folders';
+import { pickFile, pickFolder, type PickResult } from '../services/open-dialogs';
 import { useSettingsStore } from '../stores/settings';
 import { recentsFavoritesService } from '../services/recents-favorites-service';
 import { useRecentsFavorites } from '../hooks/useRecentsFavorites';
@@ -124,6 +125,10 @@ const AppLayout: React.FC = () => {
 
   // Toast notification state
   const [toast, setToast] = useState<{ message: string; type: 'info' | 'warning' | 'error' | 'success' } | null>(null);
+
+  // Issue #32: the current open actions, for handlers that are registered once
+  const openActionsRef = useRef({ openFile: async () => {}, openFolder: async () => {} });
+  const isChoosingRef = useRef(false); // One system dialog at a time
 
   // Shortcuts reference state
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1563,14 +1568,8 @@ const AppLayout: React.FC = () => {
   useEffect(() => {
     // File commands
     registerFileCommands({
-      onOpenFile: () => {
-        const fileOpenerButton = document.querySelector('.file-opener__button') as HTMLButtonElement;
-        fileOpenerButton?.click();
-      },
-      onOpenFolder: () => {
-        const folderOpenerButton = document.querySelector('.folder-opener__button') as HTMLButtonElement;
-        folderOpenerButton?.click();
-      },
+      onOpenFile: () => void openActionsRef.current.openFile(),
+      onOpenFolder: () => void openActionsRef.current.openFolder(),
       onCloseTab: () => {
         const { activeTabId, removeTab } = useTabsStore.getState();
         if (activeTabId) removeTab(activeTabId);
@@ -1766,23 +1765,9 @@ const AppLayout: React.FC = () => {
 
   // Menu command handlers
   useEffect(() => {
-    // Handler for Open File menu command
-    const handleMenuOpenFile = () => {
-      // Trigger file opener by clicking the button
-      const fileOpenerButton = document.querySelector('.file-opener__button') as HTMLButtonElement;
-      if (fileOpenerButton) {
-        fileOpenerButton.click();
-      }
-    };
-
-    // Handler for Open Folder menu command
-    const handleMenuOpenFolder = () => {
-      // Trigger folder opener by clicking the button
-      const folderOpenerButton = document.querySelector('.folder-opener__button') as HTMLButtonElement;
-      if (folderOpenerButton) {
-        folderOpenerButton.click();
-      }
-    };
+    // Open File and Open Folder, from the menu or a shortcut (issue #32)
+    const handleMenuOpenFile = () => void openActionsRef.current.openFile();
+    const handleMenuOpenFolder = () => void openActionsRef.current.openFolder();
 
     // Handler for Close Current menu command
     const handleMenuCloseCurrent = () => {
@@ -3171,6 +3156,40 @@ const AppLayout: React.FC = () => {
     }
   };
 
+  /** Show one system dialog at a time, and report a failure (issue #32) */
+  const chooseAndOpen = async <T,>(pick: () => Promise<PickResult<T>>, open: (value: T) => Promise<void>) => {
+    if (isChoosingRef.current) return;
+    isChoosingRef.current = true;
+    try {
+      const result = await pick();
+      if (result.status === 'failed') {
+        setToast({ message: result.message, type: 'error' });
+      } else if (result.status === 'picked') {
+        await open(result.value);
+      }
+    } finally {
+      isChoosingRef.current = false;
+    }
+  };
+
+  /** Let the user choose a file and open it on its own, not as part of the active folder */
+  const openFile = () => chooseAndOpen(pickFile, ({ filePath, content }) =>
+    handleFileOpened(filePath, content, 'direct'));
+
+  /** Let the user choose a folder and open its first document, or go to it when it is open */
+  const openFolder = () => chooseAndOpen(pickFolder, async ({ folderId, folderPath, wasOpen }) => {
+    const { tabs, setActiveTab } = useTabsStore.getState();
+    const openTab = wasOpen ? Array.from(tabs.values()).find((t) => t.folderId === folderId) : undefined;
+    if (openTab) {
+      setActiveTab(openTab.id);
+    } else {
+      await handleFolderOpened(folderPath);
+    }
+    setShowHome(false);
+  });
+
+  openActionsRef.current = { openFile, openFolder };
+
   /**
    * Sync currentFile with active tab's filePath
    * This ensures that when history navigation updates the tab's filePath,
@@ -3355,7 +3374,7 @@ const AppLayout: React.FC = () => {
           >
             <div className="sidebar-header">
             {/* T111-T113: Folder Switcher */}
-            {folders.length > 0 && <FolderSwitcher onFolderOpened={handleFolderOpened} />}
+            {folders.length > 0 && <FolderSwitcher onOpenFolder={openFolder} />}
 
             {/* Sidebar view toggle: Files / History / Search */}
             {tabs.size > 0 && (
@@ -3804,6 +3823,8 @@ const AppLayout: React.FC = () => {
         <div className="editor-area">
           {showHome || !currentFile ? (
             <Home
+              onOpenFile={openFile}
+              onOpenFolder={openFolder}
               onFileOpened={handleFileOpened}
               onFolderOpened={handleFolderOpened}
               onConnectRepository={() => setShowRepoConnect(true)}

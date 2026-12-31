@@ -123,7 +123,8 @@ MarkRead is perfect for:
 
 | Shortcut | Action |
 |----------|--------|
-| `Ctrl+O` | Open folder |
+| `Ctrl+O` | Open file |
+| `Ctrl+Shift+O` | Open folder |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close tab |
 | `Ctrl+F` | Find in document |

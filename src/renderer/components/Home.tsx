@@ -15,13 +15,17 @@ import './Home.css';
 import './home/styles.css';
 
 interface HomeProps {
+  /** Lets the user choose a file and opens it */
+  onOpenFile: () => Promise<void>;
+  /** Lets the user choose a folder and opens it */
+  onOpenFolder: () => Promise<void>;
   onFileOpened: (filePath: string, content: string) => void;
   onFolderOpened: (folderPath: string) => void;
   onConnectRepository?: () => void;
   onRepositoryConnected?: (response: ConnectRepositoryResponse) => void;
 }
 
-export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConnectRepository, onRepositoryConnected }) => {
+export const Home: React.FC<HomeProps> = ({ onOpenFile, onOpenFolder, onFileOpened, onFolderOpened, onConnectRepository, onRepositoryConnected }) => {
   const { recents, favorites, removeRecent, removeFavorite, addFavorite, addRecent, loading, loadAll } = useRecentsFavorites();
   const { connectRepository } = useGitRepo();
   const { addFolder } = useFoldersStore();
@@ -275,32 +279,6 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
     }
   };
 
-  const handleFileOpened = async (filePath: string, content: string) => {
-    // Add to recents
-    const fileName = filePath.split(/[\\/]/).pop() || filePath;
-    await addRecent({
-      path: filePath,
-      type: ItemType.FILE,
-      displayName: fileName
-    });
-
-    // Call parent handler
-    onFileOpened(filePath, content);
-  };
-
-  const handleFolderOpened = async (folderPath: string) => {
-    // Add to recents
-    const folderName = folderPath.split(/[\\/]/).pop() || folderPath;
-    await addRecent({
-      path: folderPath,
-      type: ItemType.FOLDER,
-      displayName: folderName
-    });
-
-    // Call parent handler
-    onFolderOpened(folderPath);
-  };
-
   return (
     <div className="welcome">
       <h1>Welcome to MarkRead</h1>
@@ -332,7 +310,7 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
       <div className="recents-favorites-container">
         {/* Files Column */}
         <CategoryList
-          openerButton={<FileOpener onFileOpened={handleFileOpened} />}
+          openerButton={<FileOpener onOpen={onOpenFile} />}
           favorites={favorites.file || []}
           recents={recents.file || []}
           onItemClick={handleItemClick}
@@ -343,7 +321,7 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
 
         {/* Folders Column */}
         <CategoryList
-          openerButton={<FolderOpener onFolderOpened={handleFolderOpened} />}
+          openerButton={<FolderOpener onOpen={onOpenFolder} />}
           favorites={favorites.folder || []}
           recents={recents.folder || []}
           onItemClick={handleItemClick}

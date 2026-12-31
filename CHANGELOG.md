@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Reveal in Sidebar** no longer crashes the application. It activates the tab, opens the folders above the file, and selects and scrolls to it, also when the file belongs to another open folder.
+- **Open Folder** and **Open File** in the File menu, and their shortcuts, work from every page instead of only from Home. An error while opening is shown.
 
 ## [0.9.0] - 2026-09-27
 

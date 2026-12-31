@@ -53,7 +53,7 @@ MarkRead.exe "C:\MyProject\docs\README.md"
 
 When MarkRead starts:
 
-1. **Press `Ctrl+O`** or click the folder icon
+1. **Press `Ctrl+Shift+O`** or click the folder icon
 2. **Select a folder** containing Markdown files
 3. MarkRead will open and display:
    - The README.md file (if present at the root)
@@ -118,7 +118,7 @@ Your preference is saved automatically.
 
 ### Opening a Different Folder
 
-1. Press `Ctrl+O`
+1. Press `Ctrl+Shift+O`
 2. Select a new folder
 3. MarkRead switches to the new folder root
 
