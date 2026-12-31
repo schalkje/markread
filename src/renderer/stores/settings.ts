@@ -5,7 +5,7 @@
 
 import { create } from 'zustand';
 import type { Settings } from '@shared/types/entities';
-import { LogLevel } from '@shared/types/entities';
+import { LogLevel, SETTINGS_NOT_READ } from '@shared/types/entities';
 import { createDefaultExclusionPatterns } from '@shared/constants/folderExclusions';
 import { createDefaultFileEntries } from '@shared/constants/defaultFiles';
 
@@ -150,7 +150,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }));
     try {
       const stored = await window.electronAPI.settings.load({});
-      if (!stored.success || !stored.settings) throw new Error(stored.error || 'Settings could not be read');
+      // Then these are the defaults, and saving them would replace what the reader has
+      if (!stored.success || stored.warnings?.includes(SETTINGS_NOT_READ)) {
+        throw new Error(stored.error || SETTINGS_NOT_READ);
+      }
       const result = await window.electronAPI.settings.save({
         settings: { ...stored.settings, behavior: { ...stored.settings.behavior, ...updates } },
       });

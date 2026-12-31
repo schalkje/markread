@@ -282,6 +282,9 @@ export interface AdvancedSettings {
   reducedMotion: boolean;
 }
 
+/** The warning that comes with default settings when the saved ones could not be read */
+export const SETTINGS_NOT_READ = 'Failed to load settings, using defaults';
+
 export interface Settings {
   version: string;                   // Semver
   appearance: AppearanceSettings;

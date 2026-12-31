@@ -6,7 +6,7 @@
 
 import type Store from 'electron-store';
 import type { Settings, BehaviorSettings } from '@shared/types/entities';
-import { LogLevel } from '@shared/types/entities';
+import { LogLevel, SETTINGS_NOT_READ } from '@shared/types/entities';
 import { createDefaultExclusionPatterns } from '@shared/constants/folderExclusions';
 import { createDefaultFileEntries } from '@shared/constants/defaultFiles';
 
@@ -140,7 +140,7 @@ export class SettingsManager {
       return { settings, warnings };
     } catch (error) {
       console.error('[SettingsManager] Error loading settings:', error);
-      return { settings: defaults, warnings: ['Failed to load settings, using defaults'] };
+      return { settings: defaults, warnings: [SETTINGS_NOT_READ] };
     }
   }
 

@@ -40,9 +40,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     if (focusConfirm) confirmRef.current?.focus();
   }, [focusConfirm]);
 
-  // Escape cancels, and does nothing else in the page behind the dialog
+  // Escape cancels, and does nothing else in the page behind the dialog. An Enter that is still held
+  // from what opened the dialog is not an answer.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && e.repeat) e.preventDefault();
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       onCancelRef.current();
