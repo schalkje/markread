@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findRevealTarget, type RevealTreeNode } from '../../../src/shared/utils/reveal-path';
+import { findRevealFolderId, findRevealTarget, type RevealFolder, type RevealTreeNode } from '../../../src/shared/utils/reveal-path';
 
 const file = (path: string): RevealTreeNode => ({ path, type: 'file' });
 const dir = (path: string, ...children: RevealTreeNode[]): RevealTreeNode => ({ path, type: 'directory', children });
@@ -37,9 +37,41 @@ describe('findRevealTarget', () => {
     expect(findRevealTarget(tree, 'docs/api/x.md')).toEqual({ path: 'docs/api/x.md', parents: ['docs', 'docs/api'] });
   });
 
+  it('ignores case for Windows paths only', () => {
+    expect(findRevealTarget(windowsTree, 'c:\\Docs\\Guide\\A.md')).toEqual({
+      path: 'C:\\docs\\guide\\a.md',
+      parents: ['C:\\docs\\guide'],
+    });
+    const tree = [dir('/docs/guide', file('/docs/guide/a.md'))];
+    expect(findRevealTarget(tree, '/docs/Guide/a.md')).toBeNull();
+  });
+
   it('returns null for a file that is not in the tree, an empty tree and a folder', () => {
     expect(findRevealTarget(windowsTree, 'C:\\docs\\node_modules\\x.md')).toBeNull();
     expect(findRevealTarget([], 'C:\\docs\\README.md')).toBeNull();
     expect(findRevealTarget(windowsTree, 'C:\\docs\\guide')).toBeNull();
+  });
+});
+
+describe('findRevealFolderId', () => {
+  const folders: RevealFolder[] = [
+    { id: 'a', path: 'C:\\work\\A', type: 'local' },
+    { id: 'b', path: 'C:\\work\\B', type: 'local' },
+    { id: 'b-sub', path: 'C:\\work\\B\\sub', type: 'local' },
+    { id: 'repo', path: 'https://example.com/repo', type: 'repository' },
+  ];
+
+  it('keeps the folder of the tab when the file is in it', () => {
+    expect(findRevealFolderId(folders, 'b', 'C:\\work\\B\\sub\\x.md')).toBe('b');
+  });
+
+  it('finds the innermost open folder that holds the file', () => {
+    expect(findRevealFolderId(folders, 'a', 'C:\\work\\B\\x.md')).toBe('b');
+    expect(findRevealFolderId(folders, 'a', 'c:/work/b/Sub/x.md')).toBe('b-sub');
+  });
+
+  it('keeps the folder of the tab when no open folder holds the file', () => {
+    expect(findRevealFolderId(folders, 'a', 'C:\\work\\B2\\x.md')).toBe('a');
+    expect(findRevealFolderId(folders, 'repo', 'docs/x.md')).toBe('repo');
   });
 });

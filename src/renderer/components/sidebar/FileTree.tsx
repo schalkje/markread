@@ -487,7 +487,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
       return;
     }
 
-    const newExpandedDirs = new Set(expandedDirs);
+    // Start from the stored state of this folder: right after a folder switch, the
+    // local state can still be that of the previous folder
+    const stored = useFoldersStore.getState().folders.find((f) => f.id === folderId)?.fileTreeState;
+    const newExpandedDirs = new Set(stored?.expandedDirectories ?? []);
     target.parents.forEach((dir) => newExpandedDirs.add(dir));
     setExpandedDirs(newExpandedDirs);
     setSelectedPath(target.path);
@@ -496,7 +499,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
       expandedDirectories: newExpandedDirs,
       selectedPath: target.path,
     });
-  }, [revealRequest, folderId, loadedFolderId, treeData, expandedDirs, onRevealHandled, updateFileTreeState]);
+  }, [revealRequest, folderId, loadedFolderId, treeData, onRevealHandled, updateFileTreeState]);
 
   // Scroll to the revealed file once its row is rendered. Rows are compared by path:
   // the backslashes of a Windows path are escapes in a CSS selector.

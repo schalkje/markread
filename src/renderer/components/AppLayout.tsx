@@ -98,6 +98,13 @@ const AppLayout: React.FC = () => {
   // Sidebar view state: 'files', 'history', or 'search'
   const [sidebarView, setSidebarView] = useState<'files' | 'history' | 'search'>('files');
 
+  // Issue #37: drop a reveal that is still waiting for its tree when the user moves on
+  useEffect(() => {
+    if (revealRequest && (activeFolderId !== revealRequest.folderId || sidebarView !== 'files' || !showSidebar)) {
+      setRevealRequest(null);
+    }
+  }, [revealRequest, activeFolderId, sidebarView, showSidebar]);
+
   // Sidebar width state (resizable)
   const [sidebarWidth, setSidebarWidth] = useState(250);
   const minSidebarWidth = 150;

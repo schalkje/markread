@@ -174,3 +174,81 @@ test('AC6: a file that is not in the tree leaves the application working', async
   await reveal('target-page');
   await expect(row(nestedFile)).toBeInViewport();
 });
+
+async function openFolderB(): Promise<void> {
+  await openFolder(folderB, async () => {
+    await page.locator('.folder-switcher__button').click();
+    await page.locator('.folder-switcher__add', { hasText: 'Open Folder' }).click();
+  });
+  await expect(row(path.join(folderB, 'README.md'))).toBeVisible();
+}
+
+/** Make loading the tree of one folder take longer, like a large folder or a repository */
+async function slowDownTree(folderPath: string, delayMs: number): Promise<void> {
+  await electronApp.evaluate(({ ipcMain }, { folderPath, delayMs }) => {
+    const channel = 'file:getFolderTree';
+    type Handler = (event: unknown, payload: { folderPath: string }) => Promise<unknown>;
+    const original = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers.get(channel)!;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, payload) => {
+      if (payload.folderPath === folderPath) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return original(event, payload);
+    });
+  }, { folderPath, delayMs });
+}
+
+test('AC2: reveals a tab whose path differs from the disk in case only', async () => {
+  test.skip(process.platform !== 'win32', 'case-insensitive file system');
+  await openInNewTab(path.join(folderA, "ZZ It's nested", 'Deep folder', 'target-page.md'));
+  await reveal('target-page');
+  await expect(row(nestedFile)).toBeInViewport();
+  await expect(row(nestedFile)).toHaveClass(/file-tree-item--selected/);
+});
+
+test('AC3: reveals a file of another open folder that was reached from the active folder', async () => {
+  await openFolderB();
+  await tab('README').first().click();
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder A');
+  await openInNewTab(secondFile); // what Ctrl+click on a link does: the tab gets folder A
+
+  await reveal('second-page');
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder B');
+  await expect(row(secondFile)).toBeInViewport();
+  await page.waitForTimeout(500);
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder B');
+  await expectNoCrash();
+});
+
+test('AC4: a reveal while another folder is still loading keeps the expanded folders', async () => {
+  await row(path.join(folderA, 'aaa')).click();
+  await openInNewTab(nestedFile);
+  await openFolderB();
+  await tab('target-page').click();
+  await expect(row(path.join(folderA, 'README.md'))).toBeVisible();
+
+  await slowDownTree(folderB, 3000);
+  await tab('README').last().click();
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder B');
+  await reveal('target-page');
+  await expect(row(nestedFile)).toBeInViewport();
+  await expect(row(path.join(folderA, 'aaa', 'kept.md'))).toHaveCount(1);
+});
+
+test('a reveal the user moved away from does not happen later', async () => {
+  await openFolderB();
+  await openInNewTab(secondFile);
+  await tab('README').first().click();
+  await expect(row(path.join(folderA, 'README.md'))).toBeVisible();
+
+  await slowDownTree(folderB, 1500);
+  await reveal('second-page');
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder B');
+  await tab('README').first().click();
+  await expect(page.locator('.folder-switcher__name')).toContainText('Folder A');
+
+  await tab('README').last().click();
+  await expect(row(path.join(folderB, 'README.md'))).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(row(path.join(folderB, 'sub'))).toHaveCount(1);
+  await expect(row(secondFile)).toHaveCount(0);
+});

@@ -69,6 +69,9 @@ interface TabsState {
   // Issue #29: set/clear the heading a tab should align to after its next render
   setPendingFragment: (tabId: string, fragment: string | null) => void;
 
+  // Issue #37: Move a tab to another open folder (the tab keeps its id)
+  setTabFolder: (tabId: string, folderId: string) => void;
+
   // T063l: Convert direct file tab to folder-connected tab
   convertDirectFileToFolder: (tabId: string, folderPath: string) => void;
 
@@ -690,6 +693,17 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       if (!tab || (tab.pendingFragment ?? null) === fragment) return state;
       const newTabs = new Map(state.tabs);
       newTabs.set(tabId, { ...tab, pendingFragment: fragment });
+      return { tabs: newTabs };
+    });
+  },
+
+  // Issue #37: Move a tab to another open folder (the tab keeps its id)
+  setTabFolder: (tabId, folderId) => {
+    set((state) => {
+      const tab = state.tabs.get(tabId);
+      if (!tab || tab.folderId === folderId) return state;
+      const newTabs = new Map(state.tabs);
+      newTabs.set(tabId, { ...tab, folderId });
       return { tabs: newTabs };
     });
   },
