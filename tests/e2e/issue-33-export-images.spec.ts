@@ -212,6 +212,24 @@ async function serverAnswers(image: Buffer | null): Promise<void> {
   }, image?.toString('base64') ?? null);
 }
 
+test('a document cannot get a file of this computer into the page itself, or run a script in it', async () => {
+  const address = `file:///${encodeURI(path.join(docs, 'private.png').replace(/\\/g, '/'))}`;
+  write(path.join(docs, 'private.png'), await png(103));
+  write(path.join(docs, 'good.png'), await png(101));
+  write(path.join(docs, 'README.md'), [
+    '# Readme',
+    '![](good.png)',
+    `<img src="good.png" srcset="${address}">`,
+    DIAGRAM,
+    '<script>document.querySelectorAll("img").forEach((image) => image.remove());</script>',
+    '<img src="data:," onerror="document.querySelectorAll(\'img\').forEach((image) => image.remove())" alt="Broken">',
+  ].join('\n\n'));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['good.png in README.md', 'Broken in README.md']);
+});
+
 test('AC7: no warning for an SVG without a size, a lazy or hidden image, one from a slow server, and a diagram', async () => {
   await serverAnswers(await png(102));
   write(path.join(docs, 'README.md'), [

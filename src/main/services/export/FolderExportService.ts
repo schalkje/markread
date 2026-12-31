@@ -1153,6 +1153,8 @@ export class FolderExportService extends EventEmitter {
 <html>
 <head>
   <meta charset="utf-8">
+  <!-- For documents written by others: no files of this computer, and no scripts but the two below -->
+  <meta http-equiv="Content-Security-Policy" content="img-src data: https:; script-src 'nonce-${jobId}'">
   <style>
     /* ============================================
        MarkRead Export Theme
@@ -2013,8 +2015,8 @@ export class FolderExportService extends EventEmitter {
   ${toc}
   ${documentSections.join('\n')}
   ${this.generateBrokenLinksFootnote(files)}
-  <script src="markread-mermaid-${jobId}.min.js"></script>
-  <script>
+  <script nonce="${jobId}" src="markread-mermaid-${jobId}.min.js"></script>
+  <script nonce="${jobId}">
     try {
       if (typeof mermaid !== 'undefined') {
         mermaid.initialize({ startOnLoad: false, theme: 'default' });
