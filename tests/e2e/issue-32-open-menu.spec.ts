@@ -217,7 +217,8 @@ async function mainAnswers(channel: string, key: string, value: string, answer: 
     const original = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers.get(channel)!;
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (event, payload) => {
-      if (payload[key] === value) {
+      const { answersAsUsual } = globalThis as unknown as { answersAsUsual?: boolean };
+      if (payload[key] === value && !answersAsUsual) {
         if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
         if (answer.error) return { success: false, error: answer.error };
       }
@@ -225,6 +226,12 @@ async function mainAnswers(channel: string, key: string, value: string, answer: 
     });
   }, { channel, key, value, answer });
 }
+
+/** Undo every `mainAnswers` */
+const mainAnswersAsUsual = () =>
+  electronApp.evaluate(() => { (globalThis as unknown as { answersAsUsual?: boolean }).answersAsUsual = true; });
+
+const inTree = (file: string): Locator => page.locator('.file-tree').getByTitle(file, { exact: true });
 
 test('AC6: a file that is open from its folder is activated', async () => {
   await dialogReturns(folderB);
@@ -422,4 +429,59 @@ test('AC6: an earlier error makes place for the document', async () => {
   await fileMenu('Open File');
   await expect(page.getByText('Failed to load file')).toHaveCount(0);
   await expect(heading()).toHaveText('Readme B');
+});
+
+test('AC6: a tab whose file could not be loaded never shows another document', async () => {
+  const other = path.join(folderB, 'other.md');
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await mainAnswers('file:read', 'filePath', other, { error: 'EBUSY' });
+  await inTree(other).click({ modifiers: ['Control'] });
+  await expect(tabs()).toHaveCount(3);
+  await tabs().filter({ hasText: 'other' }).click();
+  await expect(page.getByText('EBUSY')).toBeVisible();
+  const readmeB = tabs().nth(1);
+  await readmeB.hover();
+  await readmeB.getByTestId('tab-close').click();
+  await expect(tabs()).toHaveCount(2);
+  await expect(activeTab()).toContainText('other');
+
+  await fileMenu('Open Folder');
+  await page.waitForTimeout(1000);
+  await expect(page.getByText('EBUSY')).toBeVisible();
+
+  await mainAnswersAsUsual();
+  await fileMenu('Open Folder');
+  await expect(heading()).toHaveText('Other B');
+});
+
+test('AC6: a document opened while its folder is read again stays open', async () => {
+  const other = path.join(folderB, 'other.md');
+  await mainAnswers('file:read', 'filePath', path.join(folderB, 'README.md'), { error: 'EBUSY' });
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expect(page.locator('.markdown-viewer__buffer--active')).toContainText('README.md could not be opened');
+  await mainAnswers('file:getFolderTree', 'folderPath', folderB, { delayMs: 1500 });
+  // The stub for README.md is the older one, so it is lifted while the folder is being read
+  await fileMenu('Open Folder');
+  await page.waitForTimeout(1700);
+  await inTree(other).click();
+  await expect(heading()).toHaveText('Other B');
+  await mainAnswersAsUsual();
+  await expect(heading()).toHaveText('Readme B', { timeout: 10000 });
+  await expect(tabs()).toHaveCount(3);
+  await expect(tabs().filter({ hasText: 'other' })).toHaveCount(1);
+});
+
+test('AC7: an error message is not lost when an earlier one fades out', async () => {
+  await mainAnswers('file:read', 'filePath', looseFile, { error: 'EBUSY' });
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expect(page.locator('.toast--error')).toContainText('EBUSY');
+
+  await page.locator('.toast__close').click();
+  await page.keyboard.press('Control+o');
+  await page.waitForTimeout(800);
+  await expect(page.locator('.toast--error.toast--visible')).toContainText('EBUSY');
 });

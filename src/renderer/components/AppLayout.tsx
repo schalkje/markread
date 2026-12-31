@@ -125,7 +125,13 @@ const AppLayout: React.FC = () => {
   const outlinePosition = useSettingsStore((state) => state.settings.appearance.outlinePosition ?? 'right');
 
   // Toast notification state
-  const [toast, setToast] = useState<{ message: string; type: 'info' | 'warning' | 'error' | 'success' } | null>(null);
+  type ToastMessage = { message: string; type: 'info' | 'warning' | 'error' | 'success' };
+  const [toast, setShownToast] = useState<(ToastMessage & { id: number }) | null>(null);
+  const lastToastIdRef = useRef(0);
+  // Each message has its own id, so one that fades out cannot take the next one with it (issue #32)
+  const setToast = useCallback((message: ToastMessage) => {
+    setShownToast({ ...message, id: ++lastToastIdRef.current });
+  }, []);
 
   // Issue #32: the current open actions, for handlers that are registered once
   const openActionsRef = useRef({ openFile: async () => {}, openFolder: async () => {} });
@@ -3211,6 +3217,10 @@ const AppLayout: React.FC = () => {
     setCurrentFile(tab.filePath); // Home also shows without a current file
     setShowHome(false);
     setError(null);
+    if (!contentCacheRef.current.has(tab.filePath)) {
+      // Its file was not loaded, for example after an error: a changed tab makes it load again
+      useTabsStore.getState().invalidateTabCache(tab.id);
+    }
     try {
       const displayName = path.split(/[/\\]/).filter(Boolean).pop() || path;
       await recentsFavoritesService.addRecent({ path, type, lastOpened: Date.now(), displayName });
@@ -3236,10 +3246,11 @@ const AppLayout: React.FC = () => {
     const { addFolder } = useFoldersStore.getState();
     const openedFolder = findOpenFolder(folderPath);
     const folder = openedFolder ?? createLocalFolder(folderPath);
-    const folderTabs = Array.from(useTabsStore.getState().tabs.values()).filter((t) => t.folderId === folder.id);
+    const getFolderTabs = () =>
+      Array.from(useTabsStore.getState().tabs.values()).filter((t) => t.folderId === folder.id);
     // An overview stands in for a document, so then the folder is read again
     const isOverview = (tab: Tab) => tab.filePath.endsWith('/[Folder Overview]');
-    const openTab = folderTabs.find((t) => !isOverview(t));
+    const openTab = getFolderTabs().find((t) => !isOverview(t));
     if (openTab) {
       addFolder(folder); // Makes the open folder the active one
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
@@ -3255,7 +3266,7 @@ const AppLayout: React.FC = () => {
     const { getActiveTab, removeTab } = useTabsStore.getState();
     const shownTab = getActiveTab();
     if (shownTab?.folderId === folder.id && !isOverview(shownTab)) {
-      folderTabs.forEach((t) => removeTab(t.id)); // The overview, now that there is a document
+      getFolderTabs().filter(isOverview).forEach((t) => removeTab(t.id)); // Now that there is a document
     }
     if (!openedFolder && useFoldersStore.getState().folders.some((f) => f.id === folder.id)) {
       void watchFolder(folder.path);
@@ -4348,9 +4359,10 @@ const AppLayout: React.FC = () => {
       {/* Toast notification */}
       {toast && (
         <Toast
+          key={toast.id}
           message={toast.message}
           type={toast.type}
-          onClose={() => setToast(null)}
+          onClose={() => setShownToast((shown) => (shown?.id === toast.id ? null : shown))}
         />
       )}
 
