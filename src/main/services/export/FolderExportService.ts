@@ -34,6 +34,7 @@ import {
   createExportExclusionFilter,
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
+import { REMOVE_NAMES_SCRIPT } from './export-content';
 import { createExportWindow, findMissing, loadExportPage, pagePolicy, runInPage, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
@@ -1997,6 +1998,7 @@ export class FolderExportService extends EventEmitter {
   ${toc}
   ${documentSections.join('\n')}
   ${this.generateBrokenLinksFootnote(files)}
+  <script nonce="${jobId}">${REMOVE_NAMES_SCRIPT}</script>
   <script nonce="${jobId}" src="markread-mermaid-${jobId}.min.js"></script>
   <script nonce="${jobId}">
     try {

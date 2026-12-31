@@ -84,6 +84,13 @@ describe('readImage', () => {
     }
   });
 
+  it('leaves out a file that is too large for the page', async () => {
+    const file = path.join(root, 'recording.mp4');
+    fs.writeFileSync(file, '');
+    fs.truncateSync(file, 500 * 1024 * 1024);
+    expect(await readImage('recording.mp4', source)).toBeNull();
+  });
+
   it('never reads a file of this computer for a repository', async () => {
     const file = path.join(root, 'plain.png');
     for (const src of [toMdFileUrl(file), toMdFileUrl(file).replace('mdfile:', 'file:'), file, 'plain.png']) {

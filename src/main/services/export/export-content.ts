@@ -21,6 +21,9 @@ const MIME_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
 };
 
+/** A larger file, such as a video, does not fit in the page and would stop the export */
+const MAX_IMAGE_SIZE = 100 * 1024 * 1024;
+
 /**
  * Where an image is used. The images of a repository are not on this computer, and its
  * documents are written by others: they must not get a file of this computer into the page.
@@ -46,10 +49,12 @@ function possibleFiles(src: string, source: ImageSource): string[] {
 /** The file of an image as a data: address, or null when there is none to read */
 export async function readImage(src: string, source: ImageSource): Promise<string | null> {
   for (const file of possibleFiles(src, source)) {
-    const content = await fs.readFile(file).catch(() => null);
-    if (content) {
+    try {
+      if ((await fs.stat(file)).size > MAX_IMAGE_SIZE) continue;
       const mime = MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-      return `data:${mime};base64,${content.toString('base64')}`;
+      return `data:${mime};base64,${(await fs.readFile(file)).toString('base64')}`;
+    } catch {
+      // Not there or not readable: the page does not show it, which FIND_MISSING_SCRIPT reports
     }
   }
   return null;
@@ -61,19 +66,40 @@ export interface PageImage {
   document: number | null;
 }
 
-const DOCUMENT_OF = `(element) => {
-  const section = element.closest('.document-section[id^="doc-"]');
-  return section ? Number(section.id.replace('doc-', '')) : null;
-}`;
+/**
+ * Has to run in the page before any other script: an element such as `<img name="images">`
+ * hides `document.images` from scripts, whatever the name, and a document can have those.
+ */
+export const REMOVE_NAMES_SCRIPT = `
+  for (const element of Document.prototype.querySelectorAll.call(document, 'img, form, iframe, embed, object')) {
+    element.removeAttribute('name');
+    if (element.matches('object')) element.removeAttribute('id');
+  }`;
+
+/**
+ * Functions for the scripts below. An element belongs to the last section that starts
+ * before it: a loose closing tag in a document can end its section early.
+ */
+const PAGE_FUNCTIONS = `
+  const isLoaded = () => document.readyState === 'complete';
+  const findInDocuments = (selector) => {
+    const sections = '.document-section[id^="doc-"]';
+    const found = [];
+    let current = null;
+    for (const element of document.querySelectorAll(sections + ',' + selector)) {
+      if (element.matches(sections)) current = Number(element.id.replace('doc-', ''));
+      else found.push({ element, document: current });
+    }
+    return found;
+  };`;
 
 /** Runs in the page, and gives a `PageImage[]`. The page keeps the list for the scripts below. */
-export const LIST_IMAGES_SCRIPT = `(() => {
-  const documentOf = ${DOCUMENT_OF};
-  window.exportImages = [...document.images]
-    .map((image) => ({
-      image,
-      src: (image.getAttribute('src') || image.getAttribute('srcset') || '').trim(),
-      document: documentOf(image),
+export const LIST_IMAGES_SCRIPT = `(() => {${REMOVE_NAMES_SCRIPT}${PAGE_FUNCTIONS}
+  window.exportImages = findInDocuments('img')
+    .map(({ element, document }) => ({
+      image: element,
+      src: (element.getAttribute('src') || element.getAttribute('srcset') || '').trim(),
+      document,
     }))
     .filter(({ src }) => src);
   return window.exportImages.map(({ src, document }) => ({ src, document }));
@@ -97,30 +123,34 @@ export interface MissingItem {
  * image that is missing, damaged or cannot be downloaded alike. It waits for images until
  * none has finished loading for ten seconds, and then gives up on the others.
  */
-export const FIND_MISSING_SCRIPT = `(async () => {
-  const documentOf = ${DOCUMENT_OF};
+export const FIND_MISSING_SCRIPT = `(async () => {${PAGE_FUNCTIONS}
   const images = window.exportImages;
   images.forEach(({ image }) => { image.loading = 'eager'; });
-  let loading = images.length;
+  // The page itself counts too: it is loaded when the images in its styles are
+  const countLoading = () => images.filter(({ image }) => !image.complete).length + (isLoaded() ? 0 : 1);
+  let loading = countLoading();
   let lastFinished = Date.now();
   while (loading > 0 && Date.now() - lastFinished < 10000) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const left = images.filter(({ image }) => !image.complete).length;
+    const left = countLoading();
     if (left < loading) lastFinished = Date.now();
     loading = left;
   }
   const missing = images
     .filter(({ image }) => !image.complete || image.naturalWidth === 0)
     .map(({ image, src, document }) => ({ kind: 'image', src, alt: image.alt, document }));
+  if (!isLoaded() && images.every(({ image }) => image.complete)) {
+    missing.push({ kind: 'image', src: 'A background image', document: null });
+  }
   if (loading > 0) window.stop();
 
+  // The export draws its diagrams in pre.mermaid; a page without a file has those of the viewer
   const counts = new Map();
-  document.querySelectorAll('pre.mermaid').forEach((diagram) => {
-    const number = documentOf(diagram);
-    counts.set(number, (counts.get(number) ?? 0) + 1);
-    const drawing = diagram.querySelector('svg');
-    if (!drawing || drawing.getAttribute('aria-roledescription') === 'error') {
-      missing.push({ kind: 'diagram', src: 'Diagram ' + counts.get(number), document: number });
+  findInDocuments('pre.mermaid, .mermaid-diagram').forEach(({ element, document }) => {
+    counts.set(document, (counts.get(document) ?? 0) + 1);
+    const drawing = element.querySelector('svg');
+    if (!drawing || drawing.getAttribute('aria-roledescription') === 'error' || element.querySelector('.mermaid-error')) {
+      missing.push({ kind: 'diagram', src: 'Diagram ' + counts.get(document), document });
     }
   });
   return missing;

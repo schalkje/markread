@@ -308,6 +308,47 @@ test('AC1, AC5: images in any HTML are embedded or named', async () => {
   await expect(warnings()).toHaveText(['gone.png in README.md']);
 });
 
+test('AC3, AC5: a document cannot hide its images or those of another document', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n\n</div></div></div>\n\n![](image%201.png)\n\n![](gone.png)\n');
+  write(path.join(docs, 'sub', 'page.md'),
+    `# Page\n\n<img name="images" src="image 2.png"><img name="querySelectorAll" src="image 3.png"><img name="readyState" src="gone too.png"><img name="querySelector" src="image 3.png"><form name="getElementById"></form>\n\n${DIAGRAM}`);
+  write(path.join(docs, 'image 1.png'), await png(101));
+  write(path.join(docs, 'sub', 'image 2.png'), await png(102));
+  write(path.join(docs, 'sub', 'image 3.png'), await png(103));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101, 102, 103]);
+  await expect(warnings()).toHaveText(['gone.png in README.md', /^gone too\.png in sub[\\/]page\.md$/]);
+});
+
+test('AC4, AC7: a background image from a slow server is waited for, or reported', async () => {
+  test.setTimeout(60000); // Two exports, of which one waits for ten seconds
+  await serverAnswers(await png(102));
+  const background = (wait: string) =>
+    `<div style="width:102px;height:40px;background-image:url(https://example.com/a.png${wait})"></div>`;
+  write(path.join(docs, 'README.md'), `# Readme\n\n${background('?wait=5000')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(widthsInPdf()).toEqual([102]);
+  await expectNothingMissing();
+  await dialog().getByRole('button', { name: 'Done' }).click();
+
+  write(path.join(docs, 'README.md'), `# Readme\n\n${background('?wait=60000')}\n`);
+  await exportFromMenu('Export to PDF');
+  await expect(warnings()).toHaveText(['A background image']);
+});
+
+test('AC6: a page without a file names a diagram the viewer could not draw', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  const result = await page.evaluate(() => (window as unknown as {
+    exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ job?: { warnings?: unknown } }> };
+  }).exportApi.exportToPdf({
+    htmlContent: '<div class="mermaid-diagram mermaid-rendered"><svg></svg></div>'
+      + '<div class="mermaid-diagram"><pre class="mermaid-error">Failed to render diagram</pre></div>',
+  }));
+  expect(result.job?.warnings).toEqual([{ kind: 'diagram', name: 'Diagram 2' }]);
+});
+
 /** Crash the page of every export as soon as it is loaded */
 async function crashExportPages(): Promise<void> {
   await electronApp.evaluate(({ app }) => {
