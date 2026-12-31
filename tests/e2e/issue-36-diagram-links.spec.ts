@@ -207,6 +207,24 @@ test('AC2: a folder opens in the same tab, and with Ctrl in a new one', async ()
   await expect(tabs()).toHaveCount(2);
 });
 
+test('AC2: a link that needs a new tab says so when there are too many', async () => {
+  await openFolder();
+  await page.evaluate((folder) => {
+    for (let i = 1; i < 50; i++) {
+      window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath: `${folder}\\${i}.md` } }));
+    }
+  }, docs);
+  await expect(tabs()).toHaveCount(50);
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  const message = page.getByText('Cannot open more than 50 tabs');
+  for (const link of [node('Tab'), viewer().getByRole('link', { name: 'Folder' })]) {
+    await link.click({ modifiers: ['Control'] });
+    await expect(message).toBeVisible();
+    await expect(message).toHaveCount(0, { timeout: 10000 });
+  }
+});
+
 test('a link works when the page is drawn again while the button is down', async () => {
   await openFolder();
   const link = viewer().getByRole('link', { name: 'Text document' });

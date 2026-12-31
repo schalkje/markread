@@ -2346,6 +2346,14 @@ const AppLayout: React.FC = () => {
       }
     };
 
+    // Issue #36: the store refuses a new tab at the limit, and only the console would say so
+    const openInNewTab = async (filePath: string, folderId?: string | null, fragment: string | null = null) => {
+      const { openFileInNewTab, canAddTab } = useTabsStore.getState();
+      const tab = await openFileInNewTab(filePath, folderForNewTab(folderId), fragment);
+      if (!tab) setToast({ message: canAddTab().error ?? 'The link could not be opened.', type: 'error' });
+      return tab;
+    };
+
     const handleShowDirectoryListing = async (event: Event) => {
       const customEvent = event as CustomEvent;
       const { directoryPath, content, virtualPath, newTab, folderId } = customEvent.detail;
@@ -2355,7 +2363,7 @@ const AppLayout: React.FC = () => {
       // Issue #36: a link that asks for a new tab, or is in a diagram that has its own tab
       if (newTab) {
         contentCacheRef.current.set(virtualPath, content);
-        const tab = await useTabsStore.getState().openFileInNewTab(virtualPath, folderForNewTab(folderId), null);
+        const tab = await openInNewTab(virtualPath, folderId);
         if (tab) {
           const title = `${directoryPath.split(/[/\\]/).pop() || 'Directory'}/`;
           useTabsStore.setState((state) => ({
@@ -2560,10 +2568,9 @@ const AppLayout: React.FC = () => {
     const handleOpenFileInNewTab = async (event: Event) => {
       const customEvent = event as CustomEvent<{ filePath: string; fragment?: string | null; folderId?: string | null }>;
       const { filePath, fragment, folderId } = customEvent.detail;
-      const { openFileInNewTab } = useTabsStore.getState();
 
       console.log('[AppLayout] Opening file in new tab:', filePath, fragment ? `#${fragment}` : '');
-      await openFileInNewTab(filePath, folderForNewTab(folderId), fragment ?? null);
+      await openInNewTab(filePath, folderId, fragment);
     };
 
     // Handle Shift+Click to open file in new window
