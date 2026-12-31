@@ -1,0 +1,179 @@
+/**
+ * Following the links of a document (issue #36)
+ *
+ * The one place that decides what a click on a link does, for the text of a document, for the
+ * diagrams in it and for a diagram in its own tab. The window itself never follows a link: see
+ * window-manager.ts.
+ */
+
+import { generateDirectoryListingMarkdown } from '@shared/utils/directory-listing';
+import { isSameFilePath } from '@shared/utils/link-fragments';
+import { decodeLinkPath } from '@shared/utils/link-paths';
+import { getLinkTarget } from '@shared/utils/link-target';
+import { useSettingsStore } from '../stores/settings';
+
+/** Asks before an external link opens; ExternalLinkPrompt listens. The detail is `{ url }`. */
+export const CONFIRM_EXTERNAL_LINK = 'external-link:confirm';
+
+/** A press that moves the mouse further than this drags, and does not follow a link */
+const DRAG_DISTANCE = 5;
+
+export interface LinkSource {
+  /** The document the link is in; relative addresses start from its folder */
+  documentPath?: string;
+  /** Title for the "Back to" link of a folder listing */
+  documentTitle: () => string;
+  /** Show a heading of the document itself, or its top for null */
+  showHeading: (fragment: string | null) => void;
+  /** Open a document in the tab the link is in */
+  openDocument: (filePath: string, fragment: string | null) => void;
+  /** Open a document in a new tab */
+  openInNewTab: (filePath: string, fragment: string | null) => void;
+}
+
+type Destination = 'here' | 'new-tab' | 'new-window';
+
+/** The link at this place in the page. Mermaid writes `xlink:href`, HTML `href`. */
+function findLink(target: EventTarget | null): { href: string; newTab: boolean } | null {
+  const element = target instanceof Element ? target.closest('a') : null;
+  const href = element?.getAttribute('href') ?? element?.getAttribute('xlink:href');
+  if (!element || !href) return null;
+  return { href, newTab: element instanceof SVGElement && element.getAttribute('target') === '_blank' };
+}
+
+/** Open an external link in the browser, after a question unless the reader turned that off */
+function openExternalLink(url: string): void {
+  if (useSettingsStore.getState().settings.behavior.confirmExternalLinks) {
+    window.dispatchEvent(new CustomEvent(CONFIRM_EXTERNAL_LINK, { detail: { url } }));
+  } else {
+    void openInBrowser(url);
+  }
+}
+
+export async function openInBrowser(url: string): Promise<void> {
+  try {
+    const result = await window.electronAPI.shell.openExternal(url);
+    if (!result?.success) console.error('Failed to open external link:', result?.error);
+  } catch (err) {
+    console.error('Failed to open external link:', err);
+  }
+}
+
+async function showFolder(directoryPath: string, documentTitle: string): Promise<void> {
+  const listing = await window.electronAPI.file.getDirectoryListing({ directoryPath });
+  if (!listing?.success || !listing.items) return;
+
+  // Links are relative to the folder being shown; destinations are percent-encoded so names
+  // with spaces stay clickable (issue #23)
+  const content = generateDirectoryListingMarkdown({
+    dirName: directoryPath.split(/[/\\]/).pop() || 'Directory',
+    items: listing.items.map((item: { name: string; title?: string; isDirectory?: boolean }) => ({
+      name: item.name,
+      title: item.title,
+      isDirectory: !!item.isDirectory,
+    })),
+    backLinkTitle: documentTitle,
+  });
+
+  // The name of a file that does not exist makes links in the listing start from the folder
+  window.dispatchEvent(new CustomEvent('show-directory-listing', {
+    detail: { directoryPath, content, virtualPath: `${directoryPath}/[Directory Index]` },
+  }));
+}
+
+async function followLink(href: string, destination: Destination, source: LinkSource): Promise<void> {
+  const target = getLinkTarget(href);
+
+  if (target.kind === 'heading') return source.showHeading(target.fragment);
+  if (target.kind === 'external') return openExternalLink(target.url);
+  if (target.kind === 'unsupported') {
+    console.warn('MarkRead does not open this kind of link:', href);
+    return;
+  }
+  if (!source.documentPath) return;
+
+  // A slash at the end asks for the listing of the folder, also when it has a README
+  const asFolder = target.path.endsWith('/') && target.path !== '/';
+  const result = await window.electronAPI.file.resolvePath({
+    basePath: source.documentPath,
+    relativePath: asFolder ? target.path.slice(0, -1) : target.path,
+  });
+  if (!result?.success || !result.absolutePath) {
+    console.warn(`Failed to resolve link: ${href}`, result?.error);
+    return;
+  }
+
+  const filePath: string = result.absolutePath;
+  if (result.isDirectory) return showFolder(filePath, source.documentTitle());
+  // The path is that of the README in the folder
+  if (asFolder) return showFolder(filePath.split(/[/\\]/).slice(0, -1).join('\\'), source.documentTitle());
+
+  if (destination === 'new-window') {
+    window.dispatchEvent(new CustomEvent('open-file-in-new-window', {
+      detail: { filePath, fragment: target.fragment },
+    }));
+  } else if (destination === 'new-tab') {
+    source.openInNewTab(filePath, target.fragment);
+  } else if (isSameFilePath(filePath, source.documentPath)) {
+    // Issue #29: a link to the page itself does not load it again
+    source.showHeading(target.fragment);
+  } else {
+    source.openDocument(filePath, target.fragment);
+  }
+}
+
+/**
+ * Follow the links in this part of the page, and tell which one the mouse is over.
+ * Gives the function that stops it.
+ */
+export function listenForLinks(
+  container: HTMLElement,
+  source: LinkSource,
+  onHover: (address: string | null) => void
+): () => void {
+  let pressedAt = { x: 0, y: 0 };
+
+  const handleMouseOver = (e: MouseEvent) => {
+    const link = findLink(e.target);
+    // The path as people read it: markdown-it percent-encodes addresses
+    if (link) onHover(decodeLinkPath(link.href));
+  };
+  const handleMouseOut = (e: MouseEvent) => {
+    if (findLink(e.target)) onHover(null);
+  };
+  const handleMouseDown = (e: MouseEvent) => {
+    pressedAt = { x: e.clientX, y: e.clientY };
+  };
+  // The middle button gives `auxclick`, and so does the right one
+  const handleClick = (e: MouseEvent) => {
+    const link = findLink(e.target);
+    if (!link || e.button > 1) return;
+    e.preventDefault();
+
+    // `detail` is 0 for a click with the keyboard
+    const distance = Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y);
+    if (e.detail > 0 && distance > DRAG_DISTANCE) return;
+
+    const newTab = link.newTab || e.ctrlKey || e.metaKey || e.button === 1;
+    const destination = e.shiftKey ? 'new-window' : newTab ? 'new-tab' : 'here';
+    followLink(link.href, destination, source).catch((err) => {
+      console.error(`Error following link: ${link.href}`, err);
+    });
+  };
+
+  container.addEventListener('mouseover', handleMouseOver);
+  container.addEventListener('mouseout', handleMouseOut);
+  // Before a handler that stops the event, such as the one that drags a diagram
+  container.addEventListener('mousedown', handleMouseDown, true);
+  container.addEventListener('click', handleClick);
+  container.addEventListener('auxclick', handleClick);
+
+  return () => {
+    container.removeEventListener('mouseover', handleMouseOver);
+    container.removeEventListener('mouseout', handleMouseOut);
+    container.removeEventListener('mousedown', handleMouseDown, true);
+    container.removeEventListener('click', handleClick);
+    container.removeEventListener('auxclick', handleClick);
+    onHover(null);
+  };
+}

@@ -36,7 +36,7 @@ const createDefaultSettings = (): Settings => ({
     defaultTabBehavior: 'new',
     showFileTree: true,
     scrollBehavior: 'smooth',
-    externalLinksBehavior: 'browser',
+    confirmExternalLinks: true,
     folderExclusionPatterns: createDefaultExclusionPatterns(),
     defaultFilesToOpen: createDefaultFileEntries(),
   },

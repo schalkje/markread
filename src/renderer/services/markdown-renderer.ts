@@ -13,6 +13,7 @@ import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js';
 import mermaid from 'mermaid';
 import DOMPurify from 'isomorphic-dompurify';
+import mermaidPurify from 'dompurify'; // The copy that Mermaid uses, which is another one
 // @ts-expect-error - markdown-it-task-lists may not have types
 import taskLists from 'markdown-it-task-lists';
 // @ts-expect-error - markdown-it-footnote may not have types
@@ -268,6 +269,14 @@ function initializeMermaidTheme(theme: 'light' | 'dark' = 'light'): void {
     },
   });
 }
+
+// Issue #36: `_blank` on a link in a diagram asks for a new tab, see follow-link.ts. Mermaid
+// cleans its drawing with DOMPurify, which would remove it.
+mermaidPurify.addHook('uponSanitizeAttribute', (node, data) => {
+  if (data.attrName === 'target' && data.attrValue === '_blank' && node instanceof SVGElement) {
+    data.forceKeepAttr = true;
+  }
+});
 
 // Initialize with light theme by default
 initializeMermaidTheme('light');

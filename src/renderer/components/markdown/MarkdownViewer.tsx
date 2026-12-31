@@ -17,14 +17,13 @@ import { renderMarkdownDocument, renderMermaidDiagrams, applySyntaxHighlighting 
 import { CustomScrollbar, ScrollbarMarker } from '../scrollbar/CustomScrollbar';
 import { extractHeadingMarkers } from '../../utils/marker-extractor';
 import { syncHeadingIds, findHeadingElement, scrollHeadingToTop, waitForStableHeight } from '../../utils/heading-dom'; // Issue #25, #29
-import { splitHrefFragment, isSameFilePath } from '@shared/utils/link-fragments'; // Issue #29: cross-file deep links
 import type { OutlineHeading } from '@shared/utils/outline'; // Issue #25
 import { useOutlineStore } from '../../stores/outline'; // Issue #25: outline panel
 import { useSettingsStore } from '../../stores/settings'; // Issue #25: scroll behaviour for anchors
 import { useSearchStore } from '../../stores/search'; // T014: Import search store
 import { useDiagramHoverButtons } from '../DiagramHoverButtons'; // T032: Import diagram hover buttons
-import { decodeLinkPath, toMdFileUrl } from '@shared/utils/link-paths'; // Issue #23: paths with spaces
-import { generateDirectoryListingMarkdown } from '@shared/utils/directory-listing';
+import { toMdFileUrl } from '@shared/utils/link-paths'; // Issue #23: paths with spaces
+import { listenForLinks } from '../../services/follow-link'; // Issue #36
 import '../DiagramHoverButtons.css'; // T031: Import diagram hover buttons styles
 import './MarkdownViewer.css';
 
@@ -176,12 +175,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   // Link preview state
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
 
-  // Ref to ensure event listeners always have access to current state setter
-  const setHoveredLinkRef = useRef(setHoveredLink);
-  useEffect(() => {
-    setHoveredLinkRef.current = setHoveredLink;
-  }, [setHoveredLink]);
-
   // Track previous filePath to detect navigation
   const previousFilePathRef = useRef<string | undefined>(undefined);
 
@@ -189,6 +182,11 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   const [renderVersion, setRenderVersion] = useState(0);
   // Issue #25: which file and headings each buffer currently holds
   const bufferFilePathRef = useRef<{ A: string | null; B: string | null }>({ A: null, B: null });
+  // Issue #36: the text each buffer shows. While a file loads, `content` is still that of the file
+  // before it, and a heading of the new file cannot be found in it.
+  const bufferContentRef = useRef<{ A: string | null; B: string | null }>({ A: null, B: null });
+  const contentRef = useRef(content);
+  contentRef.current = content;
   const bufferHeadingsRef = useRef<{ A: OutlineHeading[]; B: OutlineHeading[] }>({ A: [], B: [] });
 
   // Issue #29: deep-link fragment mirrored in refs so the render effect always sees the latest value
@@ -213,6 +211,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   const applyPendingFragment = (bufferElement: HTMLElement) => {
     const fragment = pendingFragmentRef.current;
     if (!fragment) return;
+    const buffer = bufferElement === bufferARef.current ? 'A' : 'B';
+    if (bufferContentRef.current[buffer] !== contentRef.current) return; // Drawn again with the new text
     pendingFragmentRef.current = null; // consumed - never apply twice for one navigation
     onPendingFragmentAppliedRef.current?.();
 
@@ -388,216 +388,45 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     return () => clearTimeout(safetyTimeout);
   }, [isTransitioning, preparedBufferReady, preparingBuffer]);
 
-  // Event delegation for link hover and click handling
+  // Follow links in the text and in diagrams, and show their address on hover
   useEffect(() => {
     // Use the active buffer for event handling
     const activeBufferRef = activeBuffer === 'A' ? bufferARef : bufferBRef;
     const container = activeBufferRef.current;
     if (!container) return;
 
-    // Handle mouseover for link preview (using event delegation)
-    const handleMouseOver = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      const link = target.closest('a[href]');
-      if (link) {
-        const href = link.getAttribute('href');
-        if (href) {
-          // Show the human-readable path (markdown-it percent-encodes hrefs)
-          setHoveredLinkRef.current(decodeLinkPath(href));
-        }
-      }
-    };
-
-    // Handle mouseout for link preview
-    const handleMouseOut = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      const link = target.closest('a[href]');
-      if (link) {
-        setHoveredLinkRef.current(null);
-      }
-    };
-
-    // Handle click for link navigation (using event delegation)
-    const handleClick = async (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      const link = target.closest('a[href]');
-      if (!link) return;
-
-      const href = link.getAttribute('href');
-      if (!href) return;
-
-      e.preventDefault();
-
-      // Detect modifier keys for opening in new tab/window
-      const ctrlOrCmd = e.ctrlKey || e.metaKey;
-      const shiftKey = e.shiftKey;
-
-      // Issue #29: split off the `#fragment` so the file part resolves on its own
-      // (the fragment is percent-decoded; an empty fragment counts as none)
-      const { path: linkPath, fragment } = splitHrefFragment(href);
+    // Heading to the top (exact id, then case-insensitive), or the top of the page
+    const showHeading = (fragment: string | null) => {
       const behavior = useSettingsStore.getState().settings.behavior.scrollBehavior ?? 'smooth';
-
-      // In-document jump: heading to the top (exact id, then case-insensitive) or the page top
-      const jumpInDocument = (targetFragment: string | null) => {
-        if (!targetFragment) {
-          container.scrollTo({ top: 0, left: 0, behavior });
-          return;
-        }
-        const targetElement = findHeadingElement(container, targetFragment);
-        if (targetElement) {
-          scrollHeadingToTop(targetElement, container, behavior);
-        } else {
-          console.warn('[MarkdownViewer] Anchor target not found:', href);
-        }
-      };
-
-      // Handle internal links (same-document anchors)
-      // Issue #25: headings now carry stable ids; resolve safely (ids may start with digits or be encoded)
-      if (linkPath === '') {
-        jumpInDocument(fragment);
+      if (!fragment) {
+        container.scrollTo({ top: 0, left: 0, behavior });
         return;
       }
-
-      // Handle external links: open in default browser
-      if (href.startsWith('http://') || href.startsWith('https://')) {
-        try {
-          await window.electronAPI?.shell?.openExternal(href);
-        } catch (err) {
-          console.error('Failed to open external link:', err);
-        }
-        return;
-      }
-
-      // Handle relative file links
-      if (filePath && onFileLink) {
-        try {
-          // Check if this is a forced directory listing (ends with /)
-          const forceDirectory = linkPath.endsWith('/') && !linkPath.startsWith('http');
-          const cleanHref = forceDirectory ? linkPath.slice(0, -1) : linkPath;
-
-          console.log('[MarkdownViewer] Link click:', { href, linkPath, fragment, forceDirectory, cleanHref });
-
-          const result = await window.electronAPI?.file?.resolvePath({
-            basePath: filePath,
-            relativePath: cleanHref,
-          });
-
-          if (result?.success && result.absolutePath) {
-            // Force directory listing if trailing slash was present, OR if resolvePath says it's a directory
-            if (forceDirectory || result.isDirectory) {
-              // If forcing directory but got a file path (e.g., README.md), use its parent directory
-              let directoryPath = result.absolutePath;
-              if (forceDirectory && !result.isDirectory) {
-                // Remove filename to get directory (e.g., C:\path\README.md -> C:\path)
-                const parts = result.absolutePath.split(/[/\\]/);
-                parts.pop(); // Remove filename
-                directoryPath = parts.join('\\'); // Use backslash for Windows paths
-              }
-
-              console.log(`Opening directory: ${directoryPath}`, { forceDirectory, wasFile: !result.isDirectory });
-
-              // Get directory listing
-              const listingResult = await window.electronAPI?.file?.getDirectoryListing({
-                directoryPath: directoryPath,
-              });
-
-              if (listingResult?.success && listingResult.items) {
-                // Extract title from current page for "Back to" link
-                const extractFirstHeading = (markdown: string): string | null => {
-                  const lines = markdown.split('\n');
-                  for (const line of lines) {
-                    const trimmed = line.trim();
-                    if (trimmed.startsWith('#')) {
-                      return trimmed.replace(/^#+\s*/, '').trim();
-                    }
-                  }
-                  return null;
-                };
-
-                // Extract current page title - handle directory index paths
-                let currentPageTitle: string;
-                if (filePath?.includes('[Directory Index]')) {
-                  // Extract directory name from path
-                  const parts = filePath.split(/[/\\]/);
-                  currentPageTitle = parts[parts.length - 2] || 'Previous Page';
-                } else {
-                  currentPageTitle = extractFirstHeading(content) || filePath?.split(/[/\\]/).pop()?.replace(/\.(md|markdown)$/i, '') || 'Previous Page';
-                }
-
-                // Generate markdown content for directory listing.
-                // Links are relative to the directory being viewed; destinations are
-                // percent-encoded so names with spaces stay clickable (issue #23).
-                const dirName = directoryPath.split(/[/\\]/).pop() || 'Directory';
-                const markdown = generateDirectoryListingMarkdown({
-                  dirName,
-                  items: listingResult.items.map((item: any) => ({
-                    name: item.name,
-                    title: item.title,
-                    isDirectory: !!item.isDirectory,
-                  })),
-                  backLinkTitle: filePath ? currentPageTitle : undefined,
-                });
-
-                // Use the actual directory path with a dummy filename for link resolution
-                // This ensures path.dirname() in the backend gives us the correct directory
-                // Without a filename, path.dirname() would strip the last directory component
-                const virtualFilePath = `${directoryPath}/[Directory Index]`;
-
-                // Dispatch custom event with directory content
-                window.dispatchEvent(new CustomEvent('show-directory-listing', {
-                  detail: {
-                    directoryPath: directoryPath,
-                    content: markdown,
-                    virtualPath: virtualFilePath,
-                  }
-                }));
-              }
-            } else {
-              console.log(`Opening relative link: ${href} -> ${result.absolutePath}`, { ctrlOrCmd, shiftKey, fragment });
-
-              // Issue #29: a link back to the page being shown is an in-document jump
-              // (no reload, no history entry) unless it is meant for a new tab/window
-              if (!shiftKey && !ctrlOrCmd && isSameFilePath(result.absolutePath, filePath)) {
-                jumpInDocument(fragment);
-                return;
-              }
-
-              // Ctrl/Cmd+Click: Open in new tab
-              // Shift+Click: Open in new window
-              // Issue #29: the fragment travels with the navigation
-              if (shiftKey) {
-                window.dispatchEvent(new CustomEvent('open-file-in-new-window', {
-                  detail: { filePath: result.absolutePath, fragment }
-                }));
-              } else if (ctrlOrCmd) {
-                window.dispatchEvent(new CustomEvent('open-file-in-new-tab', {
-                  detail: { filePath: result.absolutePath, fragment }
-                }));
-              } else {
-                // Normal click: Open in current tab
-                onFileLink(result.absolutePath, fragment);
-              }
-            }
-          } else {
-            console.warn(`Failed to resolve link: ${href}`, result?.error);
-          }
-        } catch (err) {
-          console.error(`Error resolving link: ${href}`, err);
-        }
+      const targetElement = findHeadingElement(container, fragment);
+      if (targetElement) {
+        scrollHeadingToTop(targetElement, container, behavior);
+      } else {
+        console.warn('[MarkdownViewer] Anchor target not found:', fragment);
       }
     };
 
-    // Add event listeners to container (event delegation)
-    container.addEventListener('mouseover', handleMouseOver);
-    container.addEventListener('mouseout', handleMouseOut);
-    container.addEventListener('click', handleClick);
-
-    // Cleanup
-    return () => {
-      container.removeEventListener('mouseover', handleMouseOver);
-      container.removeEventListener('mouseout', handleMouseOut);
-      container.removeEventListener('click', handleClick);
+    const documentTitle = () => {
+      const parts = (filePath ?? '').split(/[/\\]/);
+      const name = parts.pop() ?? '';
+      if (name === '[Directory Index]') return parts.pop() || 'Previous Page';
+      const heading = content.split('\n').map((line) => line.trim()).find((line) => line.startsWith('#'));
+      return heading?.replace(/^#+\s*/, '').trim() || name.replace(/\.(md|markdown)$/i, '') || 'Previous Page';
     };
+
+    return listenForLinks(container, {
+      documentPath: onFileLink ? filePath : undefined,
+      documentTitle,
+      showHeading,
+      openDocument: (path, fragment) => onFileLink?.(path, fragment),
+      openInNewTab: (path, fragment) => {
+        window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath: path, fragment } }));
+      },
+    }, setHoveredLink);
   }, [filePath, onFileLink, activeBuffer, content]);
 
   // T047: Apply zoom with CSS transform and preserve scroll position
@@ -927,6 +756,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         // drop clobbering ids like "title"; raw HTML headings never got one)
         bufferHeadingsRef.current[targetBuffer] = syncHeadingIds(targetContentElement);
         bufferFilePathRef.current[targetBuffer] = filePath || null;
+        bufferContentRef.current[targetBuffer] = content;
 
         // Step 3: Render Mermaid diagrams
         await renderMermaidDiagrams(targetContentElement);

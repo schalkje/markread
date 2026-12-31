@@ -3,7 +3,7 @@
  * A reusable confirmation dialog for user actions
  */
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import './ConfirmDialog.css';
 
 export interface ConfirmDialogProps {
@@ -14,6 +14,10 @@ export interface ConfirmDialogProps {
   onConfirm: () => void;
   onCancel: () => void;
   variant?: 'warning' | 'danger' | 'info';
+  /** Start with the confirm button focused */
+  focusConfirm?: boolean;
+  /** Shown below the message */
+  children?: React.ReactNode;
 }
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
@@ -24,7 +28,28 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
   onCancel,
   variant = 'warning',
+  focusConfirm = false,
+  children,
 }) => {
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
+  useEffect(() => {
+    if (focusConfirm) confirmRef.current?.focus();
+  }, [focusConfirm]);
+
+  // Escape cancels, and does nothing else in the page behind the dialog
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      onCancelRef.current();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, []);
+
   const getIcon = () => {
     switch (variant) {
       case 'danger':
@@ -118,6 +143,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
         <div id="confirm-dialog-description" className="confirm-dialog__content">
           <p className="confirm-dialog__message">{message}</p>
+          {children}
         </div>
 
         <div className="confirm-dialog__actions">
@@ -129,6 +155,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             {cancelLabel}
           </button>
           <button
+            ref={confirmRef}
             type="button"
             className={`confirm-dialog__button confirm-dialog__button--primary confirm-dialog__button--${variant}`}
             onClick={onConfirm}

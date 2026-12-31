@@ -824,8 +824,10 @@ export const RepoConnectDialog: React.FC<RepoConnectDialogProps> = ({
                 <div className="repo-connect-dialog__device-code">{deviceFlowSession.userCode}</div>
                 <a
                   href={deviceFlowSession.verificationUri}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void window.electronAPI.shell.openExternal(deviceFlowSession.verificationUri);
+                  }}
                   className="repo-connect-dialog__device-code-link"
                 >
                   Open GitHub to authorize

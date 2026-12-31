@@ -217,7 +217,7 @@ export interface BehaviorSettings {
   defaultTabBehavior: 'replace' | 'new';
   showFileTree: boolean;
   scrollBehavior: 'smooth' | 'instant';
-  externalLinksBehavior: 'browser' | 'ask' | 'copy';
+  confirmExternalLinks: boolean;     // Ask before a link opens in the browser (issue #36)
   folderExclusionPatterns: FolderExclusionPattern[]; // Folders to exclude when browsing
   defaultFilesToOpen: DefaultFileEntry[]; // Priority-ordered list of default files to open
 }

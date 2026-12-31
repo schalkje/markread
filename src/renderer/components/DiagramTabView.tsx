@@ -6,18 +6,25 @@
  */
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
+import { listenForLinks } from '../services/follow-link';
 import { useTabsStore } from '../stores/tabs';
 import './DiagramTabView.css';
 
 export interface DiagramTabViewProps {
   svgContent: string;
   mermaidCode: string;
+  /** The document the diagram comes from, for the links in it (issue #36) */
+  documentPath?: string;
+  /** The folder that document was opened from */
+  folderId?: string | null;
 }
 
 const ZOOM_STEP = 10;
 
 export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   svgContent,
+  documentPath,
+  folderId,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -26,6 +33,7 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [panStartOffset, setPanStartOffset] = useState({ x: 0, y: 0 });
   const hasFitOnMount = useRef(false);
+  const [hoveredLink, setHoveredLink] = useState<string | null>(null);
 
   // Read zoom from the tab store (shared with header controls)
   const activeTabId = useTabsStore((state) => state.activeTabId);
@@ -34,6 +42,21 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
     const tab = id ? state.tabs.get(id) : null;
     return tab?.zoomLevel || 100;
   });
+
+  // Issue #36: links open in a new tab, so that the diagram stays open
+  useEffect(() => {
+    if (!contentRef.current) return;
+    const openInNewTab = (filePath: string, fragment: string | null) => {
+      window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath, fragment, folderId } }));
+    };
+    return listenForLinks(contentRef.current, {
+      documentPath,
+      documentTitle: () => documentPath?.split(/[/\\]/).pop() ?? 'Previous Page',
+      showHeading: (fragment) => documentPath && openInNewTab(documentPath, fragment),
+      openDocument: openInNewTab,
+      openInNewTab,
+    }, setHoveredLink);
+  }, [documentPath, folderId]);
 
   // Trim SVG to its actual content bounds (removes Mermaid's internal padding)
   useEffect(() => {
@@ -173,6 +196,12 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
           dangerouslySetInnerHTML={{ __html: svgContent }}
         />
       </div>
+      {hoveredLink && (
+        <div className="markdown-viewer__link-preview">
+          <span className="markdown-viewer__link-preview-icon">🔗</span>
+          <span className="markdown-viewer__link-preview-url">{hoveredLink}</span>
+        </div>
+      )}
     </div>
   );
 };
