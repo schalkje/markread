@@ -9,12 +9,22 @@
  * - Folder expansion state persistence (T105)
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useFoldersStore } from '../../stores/folders';
 import { useSettingsStore } from '../../stores/settings';
 import type { TreeNode } from '../../../shared/types/repository';
+import { findRevealTarget } from '../../../shared/utils/reveal-path';
 import { FileTreeContextMenu } from './FileTreeContextMenu';
 import './FileTree.css';
+
+/** A request to show one file in the tree; every request has its own id */
+export interface RevealRequest {
+  id: number;
+  /** The tab the file is revealed for */
+  tabId: string | null;
+  folderId: string;
+  filePath: string;
+}
 
 export interface FileTreeProps {
   /** Folder ID to display tree for */
@@ -23,8 +33,10 @@ export interface FileTreeProps {
   onFileSelect?: (filePath: string) => void;
   /** Callback when file is double-clicked (open) */
   onFileOpen?: (filePath: string) => void;
-  /** File path to reveal (expand parents and scroll into view) */
-  revealFilePath?: string | null;
+  /** Request to reveal a file (expand parents, select and scroll into view) */
+  revealRequest?: RevealRequest | null;
+  /** Called once per reveal request, when the tree has handled it */
+  onRevealHandled?: (requestId: number) => void;
 }
 
 /**
@@ -184,7 +196,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
   folderId,
   onFileSelect,
   onFileOpen,
-  revealFilePath,
+  revealRequest,
+  onRevealHandled,
 }) => {
   const folder = useFoldersStore((state) =>
     state.folders.find((f) => f.id === folderId)
@@ -207,6 +220,11 @@ export const FileTree: React.FC<FileTreeProps> = ({
   const [treeData, setTreeData] = useState<FileTreeNode[]>([]);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  // Folder whose tree is in treeData; differs from folderId while another folder is loading
+  const [loadedFolderId, setLoadedFolderId] = useState<string | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ path: string } | null>(null);
+  const handledRevealIdRef = useRef<number | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<{
     type: 'file' | 'folder';
     path: string;
@@ -224,6 +242,14 @@ export const FileTree: React.FC<FileTreeProps> = ({
     });
 
     if (!folder) return;
+
+    // A load that finishes after the folder changed must not replace the newer tree
+    let cancelled = false;
+    const applyTree = (tree: FileTreeNode[]) => {
+      if (cancelled) return;
+      setTreeData(tree);
+      setLoadedFolderId(folder.id);
+    };
 
     const loadFileTree = async () => {
       try {
@@ -253,7 +279,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
           if (!result?.success || !result.data) {
             console.error('Failed to load repository tree:', result?.error?.message || result?.error);
-            setTreeData([]);
+            applyTree([]);
             return;
           }
 
@@ -288,7 +314,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
           if (!result?.success || !result.tree) {
             console.error('Failed to load file tree:', result?.error);
-            setTreeData([]);
+            applyTree([]);
             return;
           }
 
@@ -308,10 +334,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
         // Sort tree: files first, then folders, both alphabetically
         const sortedTree = sortTreeNodes(treeWithDepth);
-        setTreeData(sortedTree);
+        applyTree(sortedTree);
       } catch (error) {
         console.error('Error loading file tree:', error);
-        setTreeData([]);
+        applyTree([]);
       }
     };
 
@@ -322,6 +348,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
       setExpandedDirs(new Set(folder.fileTreeState.expandedDirectories));
     }
     setSelectedPath(folder.fileTreeState.selectedPath);
+
+    return () => {
+      cancelled = true;
+    };
   }, [folder, folderExclusionPatterns]);
 
   // T110: Listen for file change events and update tree incrementally
@@ -445,60 +475,43 @@ export const FileTree: React.FC<FileTreeProps> = ({
     };
   }, [folder, folderExclusionPatterns]);
 
-  // Handle reveal file path - expand parents and scroll into view
+  // Issue #37: handle each reveal request once, as soon as the tree of its folder is loaded.
+  // Must not depend on `folder`: the store update below replaces that object.
   useEffect(() => {
-    if (!revealFilePath || !folder) return;
+    if (!revealRequest || revealRequest.folderId !== folderId || loadedFolderId !== folderId) return;
+    if (handledRevealIdRef.current === revealRequest.id) return;
+    handledRevealIdRef.current = revealRequest.id;
+    onRevealHandled?.(revealRequest.id);
 
-    console.log('[FileTree] Revealing file:', revealFilePath);
-
-    // Find all parent directories of the file
-    const pathParts = revealFilePath.split(/[/\\]/);
-    const dirsToExpand = new Set<string>();
-
-    // Build all parent paths
-    let currentPath = '';
-    for (let i = 0; i < pathParts.length - 1; i++) {
-      if (i === 0) {
-        currentPath = pathParts[i];
-      } else {
-        currentPath = currentPath + '/' + pathParts[i];
-      }
-      // Also try with backslashes for Windows paths
-      const winPath = currentPath.replace(/\//g, '\\');
-      dirsToExpand.add(currentPath);
-      dirsToExpand.add(winPath);
+    const target = findRevealTarget(treeData, revealRequest.filePath);
+    if (!target) {
+      console.warn('[FileTree] File to reveal is not in the tree:', revealRequest.filePath);
+      return;
     }
 
-    console.log('[FileTree] Expanding directories:', Array.from(dirsToExpand));
-
-    // Expand all parent directories
-    setExpandedDirs((prev) => {
-      const newSet = new Set(prev);
-      dirsToExpand.forEach(dir => newSet.add(dir));
-
-      // Persist to store
-      updateFileTreeState(folderId, {
-        expandedDirectories: newSet,
-      });
-
-      return newSet;
+    // Start from the stored state of this folder: right after a folder switch, the
+    // local state can still be that of the previous folder
+    const stored = useFoldersStore.getState().folders.find((f) => f.id === folderId)?.fileTreeState;
+    const newExpandedDirs = new Set(stored?.expandedDirectories ?? []);
+    target.parents.forEach((dir) => newExpandedDirs.add(dir));
+    setExpandedDirs(newExpandedDirs);
+    setSelectedPath(target.path);
+    setScrollTarget({ path: target.path });
+    updateFileTreeState(folderId, {
+      expandedDirectories: newExpandedDirs,
+      selectedPath: target.path,
     });
+  }, [revealRequest, folderId, loadedFolderId, treeData, onRevealHandled, updateFileTreeState]);
 
-    // Select the file
-    setSelectedPath(revealFilePath);
-    updateFileTreeState(folderId, { selectedPath: revealFilePath });
-
-    // Scroll into view after a short delay to allow rendering
-    setTimeout(() => {
-      const element = document.querySelector(`[title="${revealFilePath}"]`);
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        console.log('[FileTree] Scrolled to file:', revealFilePath);
-      } else {
-        console.warn('[FileTree] Could not find element to scroll to:', revealFilePath);
-      }
-    }, 100);
-  }, [revealFilePath, folder, folderId, updateFileTreeState]);
+  // Scroll to the revealed file once its row is rendered. Rows are compared by path:
+  // the backslashes of a Windows path are escapes in a CSS selector.
+  useEffect(() => {
+    if (!scrollTarget) return;
+    const rows = Array.from(treeRef.current?.querySelectorAll<HTMLElement>('.file-tree-item') ?? []);
+    rows
+      .find((row) => row.title === scrollTarget.path)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [scrollTarget]);
 
   // T105: Persist expansion state
   const toggleDirectory = (dirPath: string) => {
@@ -642,7 +655,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   }
 
   return (
-    <div className="file-tree" data-testid="file-tree">
+    <div className="file-tree" data-testid="file-tree" ref={treeRef}>
       {flattenedNodes.length === 0 ? (
         <div className="file-tree__empty">
           <p>No files found</p>

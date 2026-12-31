@@ -15,7 +15,7 @@ import { useRecentsFavorites } from '../hooks/useRecentsFavorites';
 import { ItemType } from '@shared/types/recents-favorites';
 import { MarkdownViewer } from './markdown/MarkdownViewer';
 import { Home } from './Home';
-import { FileTree } from './sidebar/FileTree';
+import { FileTree, type RevealRequest } from './sidebar/FileTree';
 import { HistoryPanel } from './sidebar/HistoryPanel';
 import { FolderSwitcher } from './sidebar/FolderSwitcher';
 import { TabBar } from './editor/TabBar';
@@ -69,7 +69,7 @@ import {
   registerSearchCommands,
   registerApplicationCommands,
 } from '../services/command-service';
-import { generateDirectFileTabId, generateFolderFileTabId, generateRepoFileTabId } from '../utils/tab-id';
+import { ensureUniqueTabId, generateDirectFileTabId, generateFolderFileTabId, generateRepoFileTabId } from '../utils/tab-id';
 import { findDefaultFile } from '@shared/constants/defaultFiles';
 import { removeFromConnectionHistory } from '../utils/connection-history';
 import type { Folder } from '@shared/types/entities';
@@ -89,10 +89,26 @@ const AppLayout: React.FC = () => {
   const { folders, activeFolderId } = useFoldersStore();
   const folderExclusionPatterns = useSettingsStore((state) => state.settings.behavior.folderExclusionPatterns);
   const { addRecent, removeRecent, removeFavorite } = useRecentsFavorites();
-  const [revealFilePath, setRevealFilePath] = useState<string | null>(null); // File to reveal in sidebar
+  const [revealRequest, setRevealRequest] = useState<RevealRequest | null>(null); // File to reveal in sidebar
+  const revealRequestIdRef = useRef(0);
+  const handleRevealHandled = useCallback((requestId: number) => {
+    setRevealRequest((current) => (current?.id === requestId ? null : current));
+  }, []);
 
   // Sidebar view state: 'files', 'history', or 'search'
   const [sidebarView, setSidebarView] = useState<'files' | 'history' | 'search'>('files');
+
+  // Issue #37: drop a reveal that is still waiting for its tree when the user moves on
+  useEffect(() => {
+    if (revealRequest && (
+      activeTabId !== revealRequest.tabId ||
+      activeFolderId !== revealRequest.folderId ||
+      sidebarView !== 'files' ||
+      !showSidebar
+    )) {
+      setRevealRequest(null);
+    }
+  }, [revealRequest, activeTabId, activeFolderId, sidebarView, showSidebar]);
 
   // Sidebar width state (resizable)
   const [sidebarWidth, setSidebarWidth] = useState(250);
@@ -2069,6 +2085,15 @@ const AppLayout: React.FC = () => {
       // Set cleanup flag IMMEDIATELY and SYNCHRONOUSLY to prevent auto-create
       isCleaningUpRef.current = true;
 
+      // Without tabs there is no document to show, also when a folder is still open:
+      // a reveal can move the only tab of a folder to another one (issue #37)
+      if (tabs.size === 0) {
+        console.log('[AppLayout] All tabs closed, showing welcome screen');
+        setCurrentFile(null);
+        setCurrentContent('');
+        setError(null);
+      }
+
       // Handle cleanup asynchronously but properly
       (async () => {
         for (const removedTabId of removedTabIds) {
@@ -2080,13 +2105,6 @@ const AppLayout: React.FC = () => {
           // Skip if tab has no folder (direct file)
           if (!removedTab.folderId) {
             console.log('[AppLayout] Removed tab has no folderId, skipping');
-            // If this was the last tab, show welcome screen
-            if (tabs.size === 0) {
-              console.log('[AppLayout] All tabs closed (direct file), showing welcome screen');
-              setCurrentFile(null);
-              setCurrentContent('');
-              setError(null);
-            }
             isCleaningUpRef.current = false;
             continue;
           }
@@ -2527,25 +2545,33 @@ const AppLayout: React.FC = () => {
 
     // Handle reveal in sidebar
     const handleRevealInSidebar = (event: Event) => {
-      const customEvent = event as CustomEvent<{ filePath: string; folderId?: string }>;
+      const customEvent = event as CustomEvent<{ filePath: string; folderId?: string | null }>;
       const { filePath, folderId } = customEvent.detail;
 
       console.log('[AppLayout] Revealing file in sidebar:', filePath, folderId);
 
-      // Switch to the folder if needed
-      if (folderId && folderId !== activeFolderId) {
-        const { setActiveFolder } = useFoldersStore.getState();
+      // A file opened directly has no folder, so there is no tree to reveal it in
+      if (!folderId) return;
+
+      // Read the active folder from the store: this handler is registered once, so the
+      // value from its own render can be outdated (issue #37)
+      const { activeFolderId: currentFolderId, setActiveFolder } = useFoldersStore.getState();
+      if (folderId !== currentFolderId) {
         setActiveFolder(folderId);
       }
 
-      // Show files view if not already
+      // Make sure the file tree is visible
+      setShowSidebar(true);
       setSidebarView('files');
 
-      // Trigger reveal
-      setRevealFilePath(filePath);
-
-      // Clear reveal path after a short delay to allow it to be triggered again
-      setTimeout(() => setRevealFilePath(null), 500);
+      // The tree clears the request once it has handled it
+      revealRequestIdRef.current += 1;
+      setRevealRequest({
+        id: revealRequestIdRef.current,
+        tabId: useTabsStore.getState().activeTabId, // The tab bar activates the revealed tab first
+        folderId,
+        filePath,
+      });
     };
 
     // Handle view folder directory from file tree context menu
@@ -2713,9 +2739,9 @@ const AppLayout: React.FC = () => {
     }
 
     // No existing tab found, create new one with appropriate context
-    const tabId = contextFolderId
+    const tabId = ensureUniqueTabId(contextFolderId
       ? generateFolderFileTabId(contextFolderId, filePath)
-      : generateDirectFileTabId(filePath);
+      : generateDirectFileTabId(filePath), tabs);
 
     // Create new tab with deterministic ID
     const newTab = {
@@ -3007,7 +3033,7 @@ const AppLayout: React.FC = () => {
               setShowHome(false); // Hide home page and show file viewer
             } else if (folderId) {
               // Generate deterministic tab ID for this folder file
-              const tabId = generateFolderFileTabId(folderId, firstFilePath);
+              const tabId = ensureUniqueTabId(generateFolderFileTabId(folderId, firstFilePath), tabs);
               // Create new tab
               const fileName = firstFilePath.split(/[/\\]/).pop() || 'Untitled';
               const newTab = {
@@ -3059,7 +3085,7 @@ const AppLayout: React.FC = () => {
             setActiveTab(existingTab.id);
           } else if (folderId) {
             // Generate deterministic tab ID for folder overview
-            const tabId = generateFolderFileTabId(folderId, overviewPath);
+            const tabId = ensureUniqueTabId(generateFolderFileTabId(folderId, overviewPath), tabs);
             const newTab = {
               id: tabId,
               filePath: overviewPath,
@@ -3584,7 +3610,8 @@ const AppLayout: React.FC = () => {
                 return (
                   <FileTree
                     folderId={activeFolderId}
-                    revealFilePath={revealFilePath}
+                    revealRequest={revealRequest}
+                    onRevealHandled={handleRevealHandled}
                     onFileSelect={async (filePath) => {
                       try {
                         // Single click: Navigate within current tab, add to history
@@ -3673,6 +3700,11 @@ const AppLayout: React.FC = () => {
                               freshTabs.set(activeTabId, updatedTab);
                               useTabsStore.setState({ tabs: new Map(freshTabs) });
                             }
+                          } else {
+                            // Home is showing or every tab is closed: there is no tab to
+                            // navigate in, so open the file in one (issue #37)
+                            const openedTab = await useTabsStore.getState().openFileInNewTab(filePath, activeFolderId);
+                            if (openedTab) setShowHome(false);
                           }
                         } else {
                           setError('Failed to load file');

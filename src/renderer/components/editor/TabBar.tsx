@@ -15,6 +15,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useTabsStore } from '../../stores/tabs';
 import { useFoldersStore } from '../../stores/folders';
+import { findRevealFolderId } from '../../../shared/utils/reveal-path';
+import { isSameFilePath } from '../../../shared/utils/link-fragments';
 import { TabContextMenu } from './TabContextMenu';
 import type { Tab } from '@shared/types/entities';
 import './TabBar.css';
@@ -41,6 +43,7 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
   const reorderTab = useTabsStore((state) => state.reorderTab);
   const duplicateTab = useTabsStore((state) => state.duplicateTab);
   const moveTabToNewWindow = useTabsStore((state) => state.moveTabToNewWindow);
+  const setTabFolder = useTabsStore((state) => state.setTabFolder);
   const tabCount = useTabsStore((state) => state.getTabCount());
   const canAddTab = useTabsStore((state) => state.canAddTab());
 
@@ -141,10 +144,28 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
   const handleContextMenuRevealInSidebar = (tabId: string) => {
     const tab = tabs.find(t => t.id === tabId);
     if (tab && tab.filePath) {
+      // Reveal the file in the open folder that holds it, which is not always the folder
+      // of the tab (issue #37). Without one, only the tab is activated.
+      const folderId = tab.folderId ? findRevealFolderId(folders, tab.folderId, tab.filePath) : null;
+      let revealTabId = tabId;
+      if (folderId && folderId !== tab.folderId) {
+        const tabInFolder = tabs.find((t) => t.folderId === folderId && isSameFilePath(t.filePath, tab.filePath));
+        if (tabInFolder) {
+          revealTabId = tabInFolder.id;
+        } else {
+          setTabFolder(tabId, folderId);
+        }
+      }
+
+      // The sidebar shows the folder of the active tab, so activate the tab first
+      handleTabClick(revealTabId);
+
       // Dispatch event to reveal file in sidebar
-      window.dispatchEvent(new CustomEvent('reveal-in-sidebar', {
-        detail: { filePath: tab.filePath, folderId: tab.folderId }
-      }));
+      if (folderId) {
+        window.dispatchEvent(new CustomEvent('reveal-in-sidebar', {
+          detail: { filePath: tab.filePath, folderId }
+        }));
+      }
     }
     setContextMenu(null);
   };

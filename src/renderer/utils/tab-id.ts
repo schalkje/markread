@@ -44,6 +44,14 @@ export function generateRepoFileTabId(repoId: string, branch: string, filePath: 
 }
 
 /**
+ * Keep a derived tab ID unique. A tab keeps its ID when it navigates to another file or
+ * moves to another folder, so a derived ID can still belong to a tab that shows something else.
+ */
+export function ensureUniqueTabId(tabId: string, tabs: ReadonlyMap<string, unknown>): string {
+  return tabs.has(tabId) ? `${tabId}-${crypto.randomUUID()}` : tabId;
+}
+
+/**
  * Generate a tab ID based on context
  */
 export function generateTabId(
