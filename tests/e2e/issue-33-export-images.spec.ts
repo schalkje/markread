@@ -265,14 +265,19 @@ test('a document that sends the page elsewhere does not hold up the export', asy
   await expect(warnings()).toHaveText(['https://example.com/slow.png in README.md']);
 });
 
-test('a page that crashes ends the export with an error', async () => {
-  write(path.join(docs, 'README.md'), '# Readme\n');
-  await openFolder();
+/** Crash the page of every export as soon as it is loaded */
+async function crashExportPages(): Promise<void> {
   await electronApp.evaluate(({ app }) => {
     app.on('browser-window-created', (_event, window) => {
       window.webContents.once('did-finish-load', () => window.webContents.forcefullyCrashRenderer());
     });
   });
+}
+
+test('a page that crashes ends the export of a page without a file with an error', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  await openFolder();
+  await crashExportPages();
   const result = await page.evaluate(() => Promise.race([
     (window as unknown as {
       exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean }> };
@@ -280,10 +285,15 @@ test('a page that crashes ends the export with an error', async () => {
     new Promise((resolve) => setTimeout(() => resolve('no answer'), 15000)),
   ]));
   expect(result).toMatchObject({ success: false, error: { message: 'Export failed: The export page stopped working.' } });
+});
 
+test('a page that crashes ends the export of a document with an error', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  await openFolder();
+  await crashExportPages();
   await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.locator('.title-bar__dropdown').getByText('Export to PDF', { exact: true }).click();
-  await expect(page.getByText('The export page stopped working.')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.error-dialog__message')).toHaveText('Export failed: The export page stopped working.', { timeout: 15000 });
   expect(await dialog().count()).toBe(0);
 });
 
