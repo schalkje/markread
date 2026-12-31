@@ -59,6 +59,9 @@ standard checks and do not run in CI.
 - Commit messages and pull request titles: a conventional prefix (`feat`,
   `fix`, `docs`, `test`, `refactor`, `chore`) with an optional scope, then a
   short summary and the issue number: `feat(nav): new pages open at the top (#29)`.
+- This repository leaves out Gimli's `claude.yml` workflow, so mentioning Claude
+  in a GitHub comment starts nothing: the run would read text by strangers with
+  write access. After a run of `/gimli:setup`, remove the file again.
 
 <!-- MANUAL ADDITIONS END -->
 

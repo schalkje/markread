@@ -51,7 +51,7 @@ Written by `/gimli:setup`, which overwrites edits to them:
 
 - `ci.yml`: runs Gimli's traceability check on `docs/specs`; passes with a notice while there are no specs
 - `claude-code-review.yml`: AI review when a pull request is marked ready
-- `claude.yml`: answers `@claude` mentions
+- `claude.yml` is left out on purpose; see Conventions in `CLAUDE.md`. Remove it again after a setup run
 
 **Requirements**: the Claude GitHub App and the secret `CLAUDE_CODE_OAUTH_TOKEN`
 
