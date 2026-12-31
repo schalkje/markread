@@ -3700,6 +3700,11 @@ const AppLayout: React.FC = () => {
                               freshTabs.set(activeTabId, updatedTab);
                               useTabsStore.setState({ tabs: new Map(freshTabs) });
                             }
+                          } else {
+                            // Home is showing or every tab is closed: there is no tab to
+                            // navigate in, so open the file in one (issue #37)
+                            const openedTab = await useTabsStore.getState().openFileInNewTab(filePath, activeFolderId);
+                            if (openedTab) setShowHome(false);
                           }
                         } else {
                           setError('Failed to load file');
