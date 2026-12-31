@@ -2710,9 +2710,6 @@ const AppLayout: React.FC = () => {
    * @param forceContext - Force a specific context ('direct' or 'folder'), useful when opening from home page
    */
   const handleFileOpened = async (filePath: string, content: string, forceContext?: 'direct' | 'folder', fragment?: string | null) => {
-    setCurrentFile(filePath);
-    contentCacheRef.current.set(filePath, content);
-    setCurrentContent(content);
     setError(null);
 
     // T063: Create a tab for this file with deterministic ID based on context
@@ -2740,6 +2737,16 @@ const AppLayout: React.FC = () => {
       setShowHome(false); // Hide home page and show file viewer
       return;
     }
+
+    // A document is only shown when it gets a tab (issue #32)
+    const { allowed, error: limitMessage } = useTabsStore.getState().canAddTab();
+    if (!allowed) {
+      setToast({ message: limitMessage ?? 'Too many tabs are open.', type: 'error' });
+      return;
+    }
+    setCurrentFile(filePath);
+    contentCacheRef.current.set(filePath, content);
+    setCurrentContent(content);
 
     // No existing tab found, create new one with appropriate context
     const tabId = ensureUniqueTabId(contextFolderId
@@ -3023,6 +3030,17 @@ const AppLayout: React.FC = () => {
         const unreadable = firstFilePath && !(fileResult?.success && fileResult.content !== undefined)
           ? firstFilePath.split(/[/\\]/).pop()
           : undefined;
+
+        // The user can close the folder while it is being read (issue #32)
+        if (folderId && !useFoldersStore.getState().folders.some((f) => f.id === folderId)) return;
+
+        // A document is only shown when it has or gets a tab
+        const shownPath = firstFilePath && !unreadable ? firstFilePath : `${folderPath}/[Folder Overview]`;
+        const hasTab = Array.from(useTabsStore.getState().tabs.values())
+          .some((t) => t.filePath === shownPath && t.folderId === folderId);
+        const { allowed, error: limitMessage } = useTabsStore.getState().canAddTab();
+        if (!hasTab && !allowed) throw new Error(limitMessage);
+
         if (unreadable) {
           setToast({ message: `Cannot open "${unreadable}": ${fileResult?.error ?? 'unknown error'}`, type: 'error' });
         }
@@ -3256,6 +3274,14 @@ const AppLayout: React.FC = () => {
     if (openTab) {
       addFolder(folder); // Makes the open folder the active one
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
+      // Its file can have changed while another document was showing
+      const { filePath } = openTab;
+      if (filePath.startsWith('diagram://')) return;
+      const result = await window.electronAPI?.file?.read({ filePath });
+      const shownTab = useTabsStore.getState().getActiveTab();
+      if (result?.success && result.content !== undefined && shownTab?.id === openTab.id && shownTab.filePath === filePath) {
+        showNewContent(shownTab, result.content);
+      }
       return;
     }
 

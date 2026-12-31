@@ -50,7 +50,7 @@ const activeTab = (): Locator => page.locator('.tab-bar__tabs .tab--active:not(.
 const heading = (): Locator => page.locator('.markdown-viewer__buffer--active h1');
 const folderName = (): Locator => page.locator('.folder-switcher__name');
 
-async function fileMenu(item: 'Open File' | 'Open Folder' | 'Close Folder'): Promise<void> {
+async function fileMenu(item: 'Open File' | 'Open Folder' | 'Close Folder' | 'Close All'): Promise<void> {
   await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.locator('.title-bar__dropdown').getByText(item, { exact: true }).click();
 }
@@ -500,4 +500,69 @@ test('AC6: a file that was emptied does not keep its old text', async () => {
   await fileMenu('Open File');
   await expect(page.locator('.markdown-viewer h1', { hasText: 'Single' })).toHaveCount(0);
   await expect(activeTab()).toContainText('single');
+});
+
+test('AC6: a folder that is opened again shows the new text of its document', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await tabs().first().click();
+  await expect(heading()).toHaveText('Readme A');
+
+  write(path.join(folderB, 'README.md'), '# Changed B\n');
+  await page.waitForTimeout(1500); // Automatic reload only looks at the file that is showing
+  await fileMenu('Open Folder');
+  await expect(heading()).toHaveText('Changed B');
+  await expect(tabs()).toHaveCount(2);
+});
+
+test('AC6: a recent file that is opened again still follows changes on disk', async () => {
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expectLooseFileOpen();
+  await closeAllTabs();
+  await page.locator('.item-card', { hasText: 'single' }).click();
+  await expect(heading()).toHaveText('Single');
+  await fileMenu('Open File');
+  await expect(tabs()).toHaveCount(1);
+  await page.waitForTimeout(1000); // The watcher starts
+
+  write(looseFile, '# Changed\n');
+  await expect(heading()).toHaveText('Changed', { timeout: 10000 });
+});
+
+test('AC7: at the tab limit a file or folder gives a message and is not shown', async () => {
+  for (let i = 1; i < 50; i++) {
+    const file = write(path.join(folderA, `page-${i}.md`), `# Page ${i}\n`);
+    await page.evaluate((filePath) =>
+      window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath } })), file);
+  }
+  await expect(tabs()).toHaveCount(50);
+  await tabs().first().click();
+  await expect(heading()).toHaveText('Readme A');
+
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expect(page.locator('.toast--error')).toContainText('Cannot open more than 50 tabs');
+  await expect(heading()).toHaveText('Readme A');
+
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expect(page.locator('.toast--error')).toContainText('Cannot open the folder: Cannot open more than 50 tabs');
+  await expect(heading()).toHaveText('Readme A');
+  await expect(folderName()).toContainText('Folder A');
+  expect(await openFolderNames()).toEqual(['Folder A']);
+});
+
+test('AC7: a folder that is closed while it loads stays closed', async () => {
+  await mainAnswers('file:getFolderTree', 'folderPath', folderB, { delayMs: 2000 });
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expect(folderName()).toContainText('Folder B', { timeout: 10000 });
+  await fileMenu('Close All');
+  await expect(tabs()).toHaveCount(0);
+
+  await page.waitForTimeout(3000);
+  await expect(tabs()).toHaveCount(0);
+  await expect(page.locator('.folder-opener__button')).toBeVisible();
 });

@@ -97,7 +97,8 @@ export function useFileAutoReload(
 
       if (event.eventType === 'change' && normalizedEventPath === normalizedCurrentPath) {
         console.log(`[useFileAutoReload] Auto-reloading file: ${event.filePath}`);
-        onFileReload(event.filePath);
+        // The path of the open file: the watcher can write it differently (issue #32)
+        onFileReload(currentFilePath);
       } else if (event.eventType === 'unlink' && normalizedEventPath === normalizedCurrentPath) {
         console.warn(`[useFileAutoReload] Current file was deleted: ${event.filePath}`);
         // Could show a notification to user
