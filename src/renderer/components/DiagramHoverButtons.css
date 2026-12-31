@@ -99,14 +99,15 @@
 }
 
 /* Over an SVG with links, the bar would be in the way of those */
-.image-overlay--links .diagram-actions {
+.image-overlay--above .diagram-actions {
   top: auto;
   right: 0;
   bottom: 100%;
 }
 
-.image-overlay--links.image-overlay--at-top .diagram-actions {
+.image-overlay--below .diagram-actions {
   top: 100%;
+  right: 0;
   bottom: auto;
 }
 

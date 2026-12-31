@@ -45,6 +45,18 @@ export function listenForImages(
   onHover: (address: string | null) => void,
   onDone: (action: string, error?: string) => void
 ): () => void {
+  // Read once for an image, so that the links fit what it shows
+  const copies = new WeakMap<HTMLImageElement, { src: string; copy: Promise<SVGSVGElement | null> }>();
+  const getCopy = (image: HTMLImageElement, src: string) => {
+    const known = copies.get(image);
+    if (known?.src === src) return known.copy;
+    const copy = readSvgText(src).then((text) => (text
+      ? createLinkCopy(text, { width: image.naturalWidth, height: image.naturalHeight })
+      : null));
+    copies.set(image, { src, copy });
+    return copy;
+  };
+
   let current: { image: HTMLImageElement; overlay: HTMLElement; remove: () => void } | null = null;
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -83,6 +95,7 @@ export function listenForImages(
 
     // The page can scroll, zoom or change under the mouse
     let frame = 0;
+    let hasLinks = false;
     let placed = '';
     const place = () => {
       const box = boxOf(image);
@@ -92,7 +105,12 @@ export function listenForImages(
         + `width: ${box.width}px; height: ${box.height}px;`;
       if (css !== placed) overlay.style.cssText = placed = css;
       overlay.classList.toggle('image-overlay--narrow', box.width < 220);
-      overlay.classList.toggle('image-overlay--at-top', box.top - area.top < BAR_HEIGHT);
+      // Not over the links of an SVG when there is room beside it, and always in sight
+      const isAbove = hasLinks && box.top - area.top >= BAR_HEIGHT;
+      const isBelow = hasLinks && !isAbove && area.bottom - box.top - box.height >= BAR_HEIGHT;
+      overlay.classList.toggle('image-overlay--above', isAbove);
+      overlay.classList.toggle('image-overlay--below', isBelow);
+      if (bar) bar.style.top = isAbove || isBelow ? '' : `${Math.max(0, area.top - box.top) + 8}px`;
       if (!image.isConnected) hide();
       else frame = requestAnimationFrame(place);
     };
@@ -112,14 +130,12 @@ export function listenForImages(
     place();
 
     const src = image.currentSrc || image.src;
-    readSvgText(src).then((text) => {
-      if (!text || current !== entry) return;
-      const copy = createLinkCopy(text, { width: image.naturalWidth, height: image.naturalHeight });
-      if (copy) {
+    getCopy(image, src).then((copy) => {
+      if (copy && current === entry) {
         removeLinks = addLinkCopy(
           overlay, copy, { ...source, linkBase: pathOfMdFileUrl(src) ?? undefined }, onHover, image
         );
-        overlay.classList.add('image-overlay--links'); // The bar goes beside the image, not over its links
+        hasLinks = true;
       }
     }).catch((err) => console.error('The links of an image could not be read:', err));
   };
@@ -144,6 +160,7 @@ export function listenForImages(
   // A file can have changed: read the images again
   const refresh = () => {
     for (const image of container.querySelectorAll('img')) {
+      copies.delete(image);
       if (pathOfMdFileUrl(image.src)) image.src = `${image.src}`;
     }
     hide();

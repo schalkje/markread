@@ -14,6 +14,7 @@ import { listenForLinks, type LinkSource } from './follow-link';
 
 /** Larger ones stay an image without links, to keep the page fast */
 const MAX_LENGTH = 5 * 1024 * 1024;
+const MAX_ELEMENTS = 10000;
 
 const SVG = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
@@ -70,6 +71,16 @@ function cleanDeclarations(style: CSSStyleDeclaration): void {
   }
 }
 
+/** The same for rules, also for those inside `@media` and the like. A rule that still loads something goes. */
+function cleanRules(parent: CSSStyleSheet | CSSGroupingRule): void {
+  for (let i = parent.cssRules.length - 1; i >= 0; i--) {
+    const rule = parent.cssRules[i];
+    if ('style' in rule) cleanDeclarations(rule.style as CSSStyleDeclaration);
+    if ('insertRule' in rule) cleanRules(rule as CSSGroupingRule);
+    if (loads(rule.cssText)) parent.deleteRule(i);
+  }
+}
+
 /** The styles of an SVG without what loads something. They are read in a document that shows nothing. */
 function cleanStyles(css: string): string {
   // The copy is not the root of its document, so `:root` would not find it
@@ -79,10 +90,9 @@ function cleanStyles(css: string): string {
   const element = inert.createElement('style');
   element.textContent = css;
   inert.head.append(element);
-  return Array.from(element.sheet?.cssRules ?? []).map((rule) => {
-    if ('selectorText' in rule) cleanDeclarations((rule as CSSStyleRule).style);
-    return rule.cssText;
-  }).filter((text) => !loads(text)).join('\n');
+  if (!element.sheet) return '';
+  cleanRules(element.sheet);
+  return Array.from(element.sheet.cssRules).map((rule) => rule.cssText).join('\n');
 }
 
 function cleanStyleAttribute(css: string): string {
@@ -146,6 +156,7 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   const root = drawing.documentElement;
   if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return null;
   if (drawing.getElementsByTagNameNS(SVG, 'a').length === 0) return null;
+  if (drawing.getElementsByTagName('*').length > MAX_ELEMENTS) return null;
 
   const known = document.implementation.createDocument(SVG, 'svg');
   known.replaceChild(copyKnown(root, known), known.documentElement);

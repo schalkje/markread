@@ -48,7 +48,7 @@ A link to an SVG file opens the drawing in its own tab. A link to another kind o
 
 Hold the mouse over an image to see its buttons:
 
-- **PNG** copies the image to the clipboard. An SVG gets a white background, and of an animated GIF only one
+- **PNG** copies the image to the clipboard. An SVG gets a white background and its colours for a light screen, and of an animated GIF only one
   picture is copied.
 - **Save** writes the original file. For an SVG you can also choose PNG as the file type.
 - **Tab** opens the image in its own tab, where you can zoom and drag it.
@@ -62,7 +62,7 @@ The links in an SVG file work as [links in a diagram](links.md) do: hold the mou
 click to follow it. A relative address starts at the folder of the SVG file. In the image's own tab, links open in a
 new tab.
 
-This works for SVG files on your computer of up to 5 MB, not for an SVG from the web. A label that is written as HTML
+This works for SVG files on your computer of up to 5 MB and 10,000 shapes, not for an SVG from the web. A label that is written as HTML
 in the SVG, as draw.io does, cannot be clicked itself, but the shape around it can. Scripts, animations and
 anything the SVG would load from elsewhere never run.
 

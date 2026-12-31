@@ -22,6 +22,7 @@ describe('createLinkCopy', () => {
     expect(createLinkCopy('<html><a href="a.md">x</a></html>', size)).toBeNull();
     expect(createLinkCopy('\u0089PNG', size)).toBeNull();
     expect(createLinkCopy(`${svg(LINK)}<`, size)).toBeNull();
+    expect(copyOf(LINK + '<g/>'.repeat(10000))).toBeNull();
     expect(copyOf(`${LINK}<!--${'x'.repeat(5 * 1024 * 1024)}-->`)).toBeNull();
   });
 

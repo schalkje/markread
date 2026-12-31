@@ -1510,10 +1510,18 @@ const AppLayout: React.FC = () => {
       const { svgContent = '', mermaidCode = '', heading, src: imageSrc, title, folderId } = (e as CustomEvent).detail;
       if (!svgContent && !imageSrc) return;
 
-      const { canAddTab, setActiveTab } = useTabsStore.getState();
+      const { tabs, activeTabId: sourceTabId } = useTabsStore.getState();
+      const source = sourceTabId ? tabs.get(sourceTabId) : undefined;
+      // From the tab of a diagram or an image, the document is that of the tab
+      const from = diagramOf(source?.filePath);
+      // The tab belongs to the folder of its document, as a tab with a document does
+      const tabFolderId: string | null = folderId ?? (from ? from.folderId : source?.folderId) ?? null;
+
+      const { addTab, canAddTab, setActiveTab } = useTabsStore.getState();
       if (imageSrc) {
-        // Issue #34: an image that is open already is shown again
-        const opened = [...useTabsStore.getState().tabs.values()].find((tab) => diagramOf(tab.filePath)?.imageSrc === imageSrc);
+        // Issue #34: an image that is open already in this folder is shown again
+        const opened = [...useTabsStore.getState().tabs.values()].find((tab) =>
+          diagramOf(tab.filePath)?.imageSrc === imageSrc && (tab.folderId ?? null) === tabFolderId);
         if (opened) {
           setActiveTab(opened.id);
           return;
@@ -1529,13 +1537,7 @@ const AppLayout: React.FC = () => {
       const diagramTabId = `diagram-${crypto.randomUUID()}`;
 
       // Store diagram data
-      const { addTab, tabs, activeTabId: sourceTabId } = useTabsStore.getState();
-      const source = sourceTabId ? tabs.get(sourceTabId) : undefined;
-      // From the tab of a diagram or an image, the document is that of the tab
-      const from = diagramOf(source?.filePath);
       const tabTitle: string = title || heading || 'Diagram';
-      // The tab belongs to the folder of its document, as a tab with a document does
-      const tabFolderId: string | null = folderId ?? (from ? from.folderId : source?.folderId) ?? null;
       diagramDataRef.current.set(diagramTabId, {
         svgContent,
         mermaidCode,

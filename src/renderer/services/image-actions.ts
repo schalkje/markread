@@ -19,16 +19,35 @@ export async function readImage(src: string): Promise<string> {
   return result.dataUrl;
 }
 
+/**
+ * An SVG can have other colours for a dark screen. On the white background of a copy it needs those
+ * for a light one.
+ */
+function withLightColours(dataUrl: string): string {
+  const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.charCodeAt(0));
+  const text = new TextDecoder().decode(bytes);
+  if (!/color-scheme|light-dark\(/i.test(text)) return dataUrl;
+
+  const drawing = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const root = drawing.documentElement;
+  if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return dataUrl;
+  root.setAttribute('style', `${root.getAttribute('style') ?? ''}; color-scheme: only light !important`);
+  const light = new XMLSerializer().serializeToString(drawing)
+    .replace(/\(\s*prefers-color-scheme\s*:\s*dark\s*\)/gi, '(max-width: 0px)')
+    .replace(/\(\s*prefers-color-scheme\s*:\s*light\s*\)/gi, '(min-width: 0px)');
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(light)}`;
+}
+
 /** `shown` is the size on the page, which an SVG is drawn at */
 async function drawAsPng(dataUrl: string, shown: Size): Promise<{ blob: Blob; size: Size }> {
+  const isSvg = dataUrl.startsWith('data:image/svg+xml');
   const image = new Image();
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve();
     image.onerror = () => reject(new Error('The image could not be drawn'));
-    image.src = dataUrl;
+    image.src = isSvg ? withLightColours(dataUrl) : dataUrl;
   });
 
-  const isSvg = dataUrl.startsWith('data:image/svg+xml');
   const size = isSvg
     ? { width: shown.width * 2, height: shown.height * 2 }
     : { width: image.naturalWidth, height: image.naturalHeight };

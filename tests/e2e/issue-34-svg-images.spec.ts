@@ -549,8 +549,8 @@ test('AC1: a link is where a browser has it', async () => {
 
 test('AC1: a font in the SVG does not take its other styles from the links', async () => {
   write(path.join(docs, 'images', 'styled.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
-<style>@font-face { font-family: x; src: url(data:font/woff2;base64,AA) } .off { display: none }
-.moved { background: url(https://evil.test/a); transform: translate(300px, 0) }</style>
+<style>@font-face { font-family: x; src: url(data:font/woff2;base64,AA) } @media screen { .off { display: none }
+.moved { background: url(https://evil.test/a); transform: translate(300px, 0) } }</style>
 <a href="hidden.md" class="off"><rect width="600" height="200"/></a>
 <a href="moved.md" class="moved"><rect x="10" y="10" width="100" height="80"/></a></svg>`);
   await openFolder('# Readme\n\n![Styled](images/styled.svg)\n');
@@ -559,6 +559,81 @@ test('AC1: a font in the SVG does not take its other styles from the links', asy
   await moveTo(image('Styled'), { x: 50, y: 50 });
   await expect(preview()).toHaveCount(0);
   expect(await requests()).toEqual([]);
+});
+
+test('AC1: the links stay those of the picture that is shown, until a refresh', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NOTES);
+  await expect(preview()).toContainText('notes.md');
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('../docs/C%23%20notes.md#two', 'new.md'));
+  await viewer().locator('h1').hover();
+  await expect(page.locator('.image-overlay')).toHaveCount(0);
+  await moveTo(image('A drawing'), NOTES);
+  await expect(preview()).toContainText('notes.md');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:refresh')));
+  await settle();
+  await viewer().locator('h1').hover();
+  await moveTo(image('A drawing'), NOTES);
+  await expect(preview()).toContainText('new.md');
+});
+
+test('AC3: the buttons are in sight on an image that is higher than the window', async () => {
+  write(path.join(docs, 'images', 'high.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="3000"><a href="a.md"><rect width="50" height="3000"/></a></svg>');
+  write(path.join(docs, 'images', 'high-plain.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="3000"><rect width="50" height="3000"/></svg>');
+  await openFolder('# Readme\n\n![Links](images/high.svg)\n\n![Plain](images/high-plain.svg)\n');
+  for (const alt of ['Links', 'Plain']) {
+    await image(alt).evaluate((img) => {
+      img.scrollIntoView({ block: 'center' });
+    });
+    await settle();
+    const box = (await image(alt).boundingBox())!;
+    await page.mouse.move(box.x + 200, 400);
+    await page.mouse.move(box.x + 203, 400);
+    await expect(button('open-tab')).toBeInViewport();
+    await settle();
+    await expect(button('open-tab')).toBeInViewport();
+  }
+});
+
+test('AC4: an SVG with colours for a dark screen is readable as PNG', async () => {
+  const dark = {
+    media: '<style>rect { fill: #000 } @media (prefers-color-scheme: dark) { rect { fill: #fff } }</style><rect width="400" height="200"/>',
+    scheme: '<style>:root { color-scheme: light dark } rect { fill: light-dark(#000, #fff) }</style><rect width="400" height="200"/>',
+  };
+  for (const [name, content] of Object.entries(dark)) {
+    write(path.join(docs, 'images', `${name}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">${content}</svg>`);
+  }
+  await openFolder('# Readme\n\n![media](images/media.svg)\n\n![scheme](images/scheme.svg)\n');
+  await page.emulateMedia({ colorScheme: null }); // Playwright makes every page light
+  await electronApp.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; });
+  await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
+  for (const name of Object.keys(dark)) {
+    const file = path.join(root, `${name}.png`);
+    await saveTo(file);
+    await moveTo(image(name), { x: 200, y: 150 });
+    await button('download').click();
+    await expect.poll(() => fs.existsSync(file)).toBe(true);
+    const colour = await electronApp.evaluate(({ nativeImage }, png) =>
+      [...nativeImage.createFromPath(png).toBitmap().subarray(0, 3)], file);
+    expect(colour, name).toEqual([0, 0, 0]);
+  }
+});
+
+test('AC5: a drawing that is open from another folder does not take the reader there', async () => {
+  const second = path.join(root, 'Second');
+  write(path.join(second, 'README.md'), '# Second\n\n[Shared](../My%20Docs/images/drawing.svg)\n');
+  await openFolder();
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  await electronApp.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+  }, second);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:open-folder')));
+  await expect(viewer().locator('h1')).toHaveText('Second');
+  await viewer().getByRole('link', { name: 'Shared' }).click();
+  await expect(tabImage()).toBeVisible();
+  await settle();
+  await expect(page.locator('[class*="folder-switcher"]').first()).toContainText('Second');
 });
 
 test('AC1: after a refresh, a changed SVG in the document shows as it is now', async () => {
