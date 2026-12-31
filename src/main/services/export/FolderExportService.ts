@@ -1121,7 +1121,7 @@ export class FolderExportService extends EventEmitter {
       const anchor = `doc-${index}`;
 
       documentSections.push(`
-        <div class="document-section" id="${anchor}" data-export-section="${jobId}">
+        <div class="document-section" id="${anchor}" data-export-section="${jobId}:${index}">
           <div class="document-header">
             <h1 class="document-title">${this.escapeHtml(file.title)}</h1>
             <p class="document-path">${this.escapeHtml(file.relativePath)}</p>

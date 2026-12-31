@@ -103,32 +103,37 @@ export interface PageImage {
  */
 export const REMOVE_NAMES_SCRIPT = `
   for (const element of Document.prototype.querySelectorAll.call(document, 'img, form, iframe, embed, object')) {
-    element.removeAttribute('name');
-    if (element.matches('object')) element.removeAttribute('id');
+    Element.prototype.removeAttribute.call(element, 'name');
+    if (element instanceof HTMLObjectElement) Element.prototype.removeAttribute.call(element, 'id');
   }`;
 
 /**
  * For the scripts below. An element belongs to the last section that starts before it: a
- * loose closing tag in a document can end its section early.
+ * loose closing tag in a document can end its section early. A field in a form hides a
+ * function of that form in the same way, so `matches` comes from the prototype.
  */
 const FIND_IN_DOCUMENTS = `
+  const matches = (element, selector) => Element.prototype.matches.call(element, selector);
   const findInDocuments = (selector) => {
     const found = [];
     let current = null;
     for (const element of document.querySelectorAll('.document-section,' + selector)) {
-      const section = window.exportSections.indexOf(element);
-      if (section >= 0) current = section;
-      else if (element.matches(selector)) found.push({ element, document: current });
+      if (window.exportSections.has(element)) current = window.exportSections.get(element);
+      else if (matches(element, selector)) found.push({ element, document: current });
     }
     return found;
   };`;
 
 /**
  * Runs in the page, and gives a `PageImage[]`. The page keeps the sections and the images for
- * FIND_MISSING_SCRIPT. The sections of the export have this mark, which no document can know.
+ * FIND_MISSING_SCRIPT. The sections of the export have this mark, which no document can know, and their number:
+ * their place in the page is not enough, as a loose comment in a document can hide a section.
  */
 export const listImagesScript = (sectionMark: string) => `(() => {${REMOVE_NAMES_SCRIPT}
-  window.exportSections = [...document.querySelectorAll('[data-export-section="${sectionMark}"]')];${FIND_IN_DOCUMENTS}
+  window.exportSections = new Map(
+    [...document.querySelectorAll('[data-export-section^="${sectionMark}:"]')]
+      .map((section) => [section, Number(section.dataset.exportSection.split(':')[1])])
+  );${FIND_IN_DOCUMENTS}
   window.exportImages = findInDocuments('img')
     .map(({ element, document }) => ({
       image: element,
@@ -182,7 +187,7 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   // Images in styles and drawings that the policy of the page blocks: all but data: and https:
   const properties = ['backgroundImage', 'borderImageSource', 'listStyleImage', 'maskImage', 'content'];
   const addressesOf = (element) => {
-    if (element.matches('image')) return [element.getAttribute('href') || element.getAttribute('xlink:href') || ''];
+    if (matches(element, 'image')) return [element.getAttribute('href') || element.getAttribute('xlink:href') || ''];
     return ['', '::before', '::after'].flatMap((part) => {
       const style = getComputedStyle(element, part);
       return properties.flatMap((property) =>
@@ -204,7 +209,7 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   findInDocuments('pre.mermaid, .mermaid-diagram').forEach(({ element, document }) => {
     counts.set(document, (counts.get(document) ?? 0) + 1);
     // Deeper in pre.mermaid is a drawing that was not finished
-    const drawing = element.querySelector(element.matches('pre') ? ':scope > svg' : 'svg');
+    const drawing = element.querySelector(matches(element, 'pre') ? ':scope > svg' : 'svg');
     if (!drawing || drawing.getAttribute('aria-roledescription') === 'error' || element.querySelector('.mermaid-error')) {
       missing.push({ kind: 'diagram', src: 'Diagram ' + counts.get(document), document });
     }
