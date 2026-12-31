@@ -65,6 +65,33 @@ describe('embedImages', () => {
     expect(result.match(/<img /g)).toHaveLength(2);
   });
 
+  it('reads a tag with a loose quote as a browser does', async () => {
+    for (const html of [`<img src="plain.png" alt=User's>`, '<img src="plain.png" alt="27" screen">', '<img/src=plain.png>']) {
+      const result = await embedImages(`<p>${html}</p><img src='my image.png'>`, { documentPath });
+      expect(result).toContain(data('plain.png'));
+      expect(result).toContain(data('my image.png'));
+    }
+  });
+
+  it('leaves alone what is no complete image tag', async () => {
+    for (const html of ['<img src="plain.png"', '<imgs src="plain.png">', '<img>', '<img src="">']) {
+      expect(await embedImages(html, { documentPath })).toBe(html);
+    }
+  });
+
+  it('embeds a file: address with a loose # or ?', async () => {
+    const address = `file:///${path.join(root, 'C# notes.png').replace(/\\/g, '/')}`;
+    expect(await embedImages(`<img src="${address}">`, { documentPath })).toContain(data('C# notes.png'));
+  });
+
+  // The server name "." is this computer, which gives a network path without a network
+  it.runIf(process.platform === 'win32')('embeds an image on a network share', async () => {
+    const share = `//./${path.join(root, 'my image.png').replace(/\\/g, '/')}`;
+    for (const src of [share, encodeURI(share), `file:${share}`, `file:///${share}`]) {
+      expect(await embedImages(`<img src="${src}">`, { documentPath })).toContain(data('my image.png'));
+    }
+  });
+
   it('gives an SVG its own type', async () => {
     expect(await embed('![](drawing.svg)')).toContain(data('<svg/>', 'image/svg+xml'));
   });

@@ -16,7 +16,8 @@ import type {
   ExportError,
 } from '../../../shared/types/export';
 import { ExportErrorCode } from '../../../shared/types/export';
-import { embedImages, FIND_MISSING_SCRIPT, toWarnings } from './export-content';
+import { embedImages } from './export-content';
+import { createExportWindow, findMissing, pagePolicy } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 
@@ -92,26 +93,20 @@ export class PdfExportService extends EventEmitter {
       await fs.mkdir(destDir, { recursive: true });
 
       // Create hidden window for PDF rendering
-      pdfWindow = new BrowserWindow({
-        show: false,
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see embedImages)
-        },
-      });
+      pdfWindow = createExportWindow();
 
       job.progress.percentComplete = 20;
       this.emitProgress(job);
 
       // Load the HTML from a temp file: Chromium refuses a data: URL of more than about 2 MB
-      await fs.writeFile(tempHtmlPath, '\uFEFF' + await embedImages(htmlContent, 'page'), 'utf-8');
+      const html = (await embedImages(htmlContent, 'page'))
+        .replace(/^\s*(<!doctype[^>]*>)?/i, (start) => start + pagePolicy());
+      await fs.writeFile(tempHtmlPath, '\uFEFF' + html, 'utf-8');
       await pdfWindow.loadFile(tempHtmlPath);
 
       // Wait for content to finish rendering (including async elements like diagrams)
       await this.waitForContentReady();
-      job.warnings = toWarnings(await pdfWindow.webContents.executeJavaScript(FIND_MISSING_SCRIPT), []);
+      job.warnings = await findMissing(pdfWindow, []);
 
       job.progress.percentComplete = 50;
       this.emitProgress(job);

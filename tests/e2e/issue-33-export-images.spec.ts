@@ -230,6 +230,36 @@ test('a document cannot get a file of this computer into the page itself, or run
   await expect(warnings()).toHaveText(['good.png in README.md', 'Broken in README.md']);
 });
 
+test('a page without a file cannot get a file of this computer into the page itself, or run a script in it', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  const file = write(path.join(docs, 'private.png'), await png(103)).replace(/\\/g, '/');
+  const good = `mdfile:///${encodeURI(write(path.join(docs, 'good.png'), await png(101)).replace(/\\/g, '/'))}`;
+  const result = await page.evaluate((htmlContent) => (window as unknown as {
+    exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean; job?: { warnings?: unknown } }> };
+  }).exportApi.exportToPdf({ htmlContent }), `<!DOCTYPE html><html><head></head><body>
+    <img src="${good}">
+    <div style="width:103px;height:40px;background:url('file:///${encodeURI(file)}')"></div>
+    <script>document.querySelectorAll('img').forEach((image) => image.remove())</script></body></html>`);
+  expect(result.success).toBe(true);
+  expect(widthsInPdf()).toEqual([101]);
+  expect(result.job?.warnings).toEqual([]);
+});
+
+test('a document that sends the page elsewhere does not hold up the export', async () => {
+  await serverAnswers(null);
+  write(path.join(docs, 'README.md'), [
+    '# Readme',
+    '![](good.png)',
+    '![](https://example.com/slow.png)',
+    '<meta http-equiv="refresh" content="3;url=https://example.com/">',
+  ].join('\n\n'));
+  write(path.join(docs, 'good.png'), await png(101));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['https://example.com/slow.png in README.md']);
+});
+
 test('AC7: no warning for an SVG without a size, a lazy or hidden image, one from a slow server, and a diagram', async () => {
   await serverAnswers(await png(102));
   write(path.join(docs, 'README.md'), [

@@ -25,7 +25,6 @@ import type {
   ExportJob,
   FolderExportOptions,
   ExportError,
-  ExportWarning,
   MarkdownFile,
   PdfStylingOptions,
 } from '../../../shared/types/export';
@@ -35,7 +34,8 @@ import {
   createExportExclusionFilter,
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
-import { embedImages, FIND_MISSING_SCRIPT, toWarnings, type MissingItem } from './export-content';
+import { embedImages } from './export-content';
+import { createExportWindow, findMissing, pagePolicy } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 import { repositoryService } from '../git/repository-service';
@@ -358,15 +358,7 @@ export class FolderExportService extends EventEmitter {
       await fs.writeFile(tempHtmlPath, combinedHtml, 'utf-8');
 
       // Create hidden window for PDF rendering
-      pdfWindow = new BrowserWindow({
-        show: false,
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see embedImages)
-        },
-      });
+      pdfWindow = createExportWindow();
 
       // Load from temp file
       await pdfWindow.loadFile(tempHtmlPath);
@@ -377,7 +369,7 @@ export class FolderExportService extends EventEmitter {
 
       // Wait for content to render
       await this.waitForContentReady(pdfWindow);
-      job.warnings = await this.findMissing(pdfWindow, renderedFiles);
+      job.warnings = await findMissing(pdfWindow, renderedFiles.map((file) => file.relativePath));
 
       job.progress.percentComplete = 80;
       job.progress.currentStage = 'Calculating page numbers...';
@@ -598,15 +590,7 @@ export class FolderExportService extends EventEmitter {
       await fs.writeFile(tempHtmlPath, combinedHtml, 'utf-8');
 
       // Hidden window for PDF rendering
-      pdfWindow = new BrowserWindow({
-        show: false,
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see embedImages)
-        },
-      });
+      pdfWindow = createExportWindow();
 
       await pdfWindow.loadFile(tempHtmlPath);
 
@@ -615,7 +599,7 @@ export class FolderExportService extends EventEmitter {
       this.emitProgress(job);
 
       await this.waitForContentReady(pdfWindow);
-      job.warnings = await this.findMissing(pdfWindow, [file]);
+      job.warnings = await findMissing(pdfWindow, [file.relativePath]);
 
       job.progress.percentComplete = 85;
       job.progress.currentStage = 'Generating PDF...';
@@ -1153,8 +1137,7 @@ export class FolderExportService extends EventEmitter {
 <html>
 <head>
   <meta charset="utf-8">
-  <!-- For documents written by others: no files of this computer, and no scripts but the two below -->
-  <meta http-equiv="Content-Security-Policy" content="img-src data: https:; script-src 'nonce-${jobId}'">
+  ${pagePolicy(jobId)}
   <style>
     /* ============================================
        MarkRead Export Theme
@@ -2246,12 +2229,6 @@ export class FolderExportService extends EventEmitter {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
-  }
-
-  /** Look for images and diagrams that do not show in the page the PDF is made from */
-  private async findMissing(window: BrowserWindow, files: MarkdownFile[]): Promise<ExportWarning[]> {
-    const missing: MissingItem[] = await window.webContents.executeJavaScript(FIND_MISSING_SCRIPT);
-    return toWarnings(missing, files.map((file) => file.relativePath));
   }
 
   /**

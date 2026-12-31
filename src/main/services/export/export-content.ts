@@ -6,7 +6,6 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { fileURLToPath } from 'url';
 import type { ExportWarning } from '../../../shared/types/export';
 import MarkdownIt from 'markdown-it';
 import { decodeLinkPath } from '../../../shared/utils/link-paths';
@@ -23,8 +22,10 @@ const MIME_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
 };
 
-const IMAGE = /<img\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
-const ATTRIBUTE = /([^\s="'>/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
+// How a browser reads a tag: a quote only has a meaning right after the equals sign
+const IMAGE_START = /<img(?=[\s/>])/gi;
+const ATTRIBUTE = /[\s/]*(=?[^\s/>=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
+const TAG_END = /[\s/]*>/y;
 
 const { unescapeAll } = new MarkdownIt().utils;
 
@@ -35,13 +36,20 @@ const unescapeHtml = (text: string) =>
 const escapeAttribute = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** The path in a `file:` or `mdfile:` address, also of a network share and with a loose # or ? */
+const pathOfUrl = (url: string) =>
+  decodeLinkPath(url.replace(/^\w+:/, ''))
+    .replace(/^\/*(?=[a-z]:)/i, '')
+    .replace(/^\/{3}(?!\/)/, '/')
+    .replace(/^\/{4,}/, '//');
+
 /** The file of an image, or null when it is not on this computer or does not exist */
 async function findImageFile(src: string, documentPath: string | null): Promise<string | null> {
-  if (/^(mdfile|file):/i.test(src)) return fileURLToPath(src.replace(/^mdfile:/i, 'file:'));
-  if (!documentPath) return null;
+  const isUrl = /^(mdfile|file):/i.test(src);
+  if (!isUrl && !documentPath) return null;
   // The address as it is comes second, for a file whose name really has %20 in it
-  for (const name of [decodeLinkPath(src), src]) {
-    const file = path.resolve(path.dirname(documentPath), name);
+  for (const name of isUrl ? [pathOfUrl(src)] : [decodeLinkPath(src), src]) {
+    const file = path.resolve(path.dirname(documentPath ?? ''), name);
     if (await fs.stat(file).then((stats) => stats.isFile(), () => false)) return file;
   }
   return null;
@@ -61,31 +69,48 @@ export type ImageSource = { documentPath: string } | 'page' | 'repository';
 export async function embedImages(html: string, source: ImageSource): Promise<string> {
   const parts: Array<string | Promise<string>> = [];
   let end = 0;
-  for (const match of html.matchAll(IMAGE)) {
-    parts.push(html.slice(end, match.index), embedImage(match[0], source));
-    end = match.index + match[0].length;
+  for (const { index } of html.matchAll(IMAGE_START)) {
+    if (index < end) continue;
+    const tag = readTag(html, index);
+    if (!tag) continue;
+    parts.push(html.slice(end, index), embedImage(tag, source));
+    end = index + tag.text.length;
   }
   parts.push(html.slice(end));
   return (await Promise.all(parts)).join('');
 }
 
-/** The text of an attribute, or null when the tag does not have it */
-function readAttribute(tag: string, name: string): string | null {
-  for (const [, key, value = ''] of tag.slice('<img'.length).matchAll(ATTRIBUTE)) {
-    if (key.toLowerCase() === name) return unescapeHtml(value.replace(/^(["'])(.*)\1$/s, '$2'));
-  }
-  return null;
+interface ImageTag {
+  text: string;
+  attributes: Map<string, string>;
 }
 
-async function embedImage(tag: string, source: ImageSource): Promise<string> {
-  const src = readAttribute(tag, 'src')?.trim();
-  if (!src) return tag;
+/** The image tag that starts here, or null when it does not end */
+function readTag(html: string, start: number): ImageTag | null {
+  const attributes = new Map<string, string>();
+  let position = start + '<img'.length;
+  for (;;) {
+    ATTRIBUTE.lastIndex = position;
+    const match = ATTRIBUTE.exec(html);
+    if (!match) break;
+    const name = match[1].toLowerCase();
+    // When an attribute occurs twice, the first one counts
+    if (!attributes.has(name)) attributes.set(name, unescapeHtml(match[2] ?? match[3] ?? match[4] ?? ''));
+    position = ATTRIBUTE.lastIndex;
+  }
+  TAG_END.lastIndex = position;
+  return TAG_END.test(html) ? { text: html.slice(start, TAG_END.lastIndex), attributes } : null;
+}
+
+async function embedImage({ text, attributes }: ImageTag, source: ImageSource): Promise<string> {
+  const src = attributes.get('src')?.trim();
+  if (!src) return text;
 
   let name = decodeLinkPath(src);
   let added = '';
   if (/^data:/i.test(src)) {
-    name = readAttribute(tag, 'alt') || 'Embedded image';
-  } else if (/^(https?:)?\/\//i.test(src)) {
+    name = attributes.get('alt') || 'Embedded image';
+  } else if (/^https?:/i.test(src)) {
     name = src;
     added = ' loading="lazy"'; // A slow site does not hold up the page; FIND_MISSING_SCRIPT loads it
   } else if (source !== 'repository') {
@@ -99,8 +124,8 @@ async function embedImage(tag: string, source: ImageSource): Promise<string> {
       // It stays as it is and does not show, which FIND_MISSING_SCRIPT reports
     }
   }
-  // When an attribute occurs twice, the first one counts
-  return `<img${added} data-export-name="${escapeAttribute(name)}"` + tag.slice('<img'.length);
+  // These come first, so that they count instead of the ones in the tag
+  return `<img${added} data-export-name="${escapeAttribute(name)}"` + text.slice('<img'.length);
 }
 
 /** Something that does not show: `document` is the number of its section, or null without sections */
