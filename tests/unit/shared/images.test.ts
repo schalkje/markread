@@ -7,6 +7,7 @@ import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
 describe('images', () => {
   it('knows an image by its name', () => {
     expect(getImageType('C:\\docs\\A B.PNG')).toBe('image/png');
+    expect(getImageType('photo.jfif')).toBe('image/jpeg');
     expect(getImageType('a.svg')).toBe('image/svg+xml');
     for (const name of ['a.md', 'svg', 'a.svg.md', 'a.constructor', '']) expect(getImageType(name)).toBeUndefined();
     expect(isSvgFile('A.SVG')).toBe(true);

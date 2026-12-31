@@ -82,11 +82,15 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
     copy.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`);
     copy.setAttribute('preserveAspectRatio', 'none');
   }
-  for (const name of ['x', 'y', 'width', 'height', 'transform', 'class']) copy.removeAttribute(name);
+  for (const name of ['x', 'y', 'width', 'height', 'transform']) copy.removeAttribute(name);
+  // After the style of the SVG, which can hold the font of the text
   copy.setAttribute('style', [
+    copy.getAttribute('style') ?? '',
+    ...[
     'display: block', 'position: absolute', 'left: 0', 'top: 0', 'width: 100%', 'height: 100%',
     'min-width: 0', 'min-height: 0', 'max-width: none', 'max-height: none', 'margin: 0', 'padding: 0', 'transform: none',
-  ].map((rule) => `${rule} !important`).join('; '));
+    ].map((rule) => `${rule} !important`),
+  ].join('; '));
   return copy;
 }
 
@@ -108,8 +112,11 @@ export function addLinkCopy(
   frame.append(host);
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
-  style.textContent = ':host { position: absolute; inset: 0; } * { pointer-events: none !important; } '
-    + 'a, a * { pointer-events: visible !important; cursor: pointer !important; }';
+  // An image does not take the font of the page. The mouse is only for links, also for a shape in a
+  // link that is drawn elsewhere in the file (`<use>`): that takes it from the link.
+  style.textContent = ':host { all: initial; position: absolute; inset: 0; pointer-events: none; } '
+    + '* { pointer-events: inherit !important; cursor: inherit !important; } '
+    + 'a { pointer-events: visible !important; cursor: pointer !important; }';
   shadow.append(copy, style);
   container.append(frame);
 

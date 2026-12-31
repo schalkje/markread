@@ -29,8 +29,8 @@ describe('createLinkCopy', () => {
     expect(createLinkCopy(svg(LINK, 'width="300"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
     const copy = createLinkCopy(svg(LINK, 'viewBox="1 2 3 4" width="9" style="position: fixed" class="x"'), size)!;
     expect(copy.getAttribute('viewBox')).toBe('1 2 3 4');
-    expect(copy.getAttribute('style')).not.toContain('fixed');
-    expect(copy.hasAttribute('width') || copy.hasAttribute('class')).toBe(false);
+    expect(copy.style.position).toBe('absolute');
+    expect(copy.hasAttribute('width')).toBe(false);
   });
 
   it('puts a shape in the place of a picture', () => {

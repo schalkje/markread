@@ -139,9 +139,19 @@ export function listenForImages(
     if (current && hideTimer === undefined) hideTimer = setTimeout(hide, HIDE_DELAY);
   };
 
+  // A file can have changed: read the images again
+  const refresh = () => {
+    for (const image of container.querySelectorAll('img')) {
+      if (pathOfMdFileUrl(image.src)) image.src = `${image.src}`;
+    }
+    hide();
+  };
+
+  window.addEventListener('image:refresh', refresh);
   container.addEventListener('mousemove', handleMouseMove);
   container.addEventListener('mouseleave', hideSoon);
   return () => {
+    window.removeEventListener('image:refresh', refresh);
     container.removeEventListener('mousemove', handleMouseMove);
     container.removeEventListener('mouseleave', hideSoon);
     hide();

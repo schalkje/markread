@@ -486,6 +486,85 @@ test('AC5: at the maximum number of tabs, the Tab button says why there is no ne
   await expect(toast()).toContainText('50');
 });
 
+test('AC1: links around a shape from elsewhere in the file, and around all of a text, can be clicked', async () => {
+  write(path.join(docs, 'images', 'parts.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200" style="font: 40px sans-serif">
+<defs><rect id="r" width="100" height="80"/></defs><symbol id="s"><rect width="100" height="80"/></symbol>
+<a href="rect.md"><use href="#r" x="10" y="10"/></a><a href="symbol.md"><use href="#s" x="200" y="10"/></a>
+<use href="#r" x="400" y="10"/><a href="text.md"><text x="10" y="160">Open the guide</text></a></svg>`);
+  await openFolder('# Readme\n\n![Parts](images/parts.svg)\n');
+  for (const [x, y, address] of [[50, 50, 'rect.md'], [250, 50, 'symbol.md'], [240, 148, 'text.md']] as const) {
+    await moveTo(image('Parts'), { x, y });
+    await expect(preview()).toContainText(address);
+  }
+  await moveTo(image('Parts'), { x: 450, y: 50 });
+  await expect(preview()).toHaveCount(0);
+});
+
+test('AC1: after a refresh, a changed SVG in the document shows as it is now', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NOTES);
+  expect(await colourAt(image('A drawing'), { x: 25, y: 25 })).toEqual([191, 219, 254]);
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('#bfdbfe', '#bbf7d0'));
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:refresh')));
+  await expect.poll(() => colourAt(image('A drawing'), { x: 25, y: 25 })).toEqual([187, 247, 208]);
+});
+
+test('AC6: choosing a file in the tree from the tab of a drawing keeps the tree', async () => {
+  await openFolder();
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  const file = page.locator('.sidebar').getByText('README.md', { exact: true });
+  await file.click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await settle();
+  await expect(file).toBeVisible();
+  await expect(page.getByText('Direct File Mode')).toHaveCount(0);
+});
+
+test('AC5: the folder of a document can be opened from the tab of its image', async () => {
+  await electronApp.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog;
+  }, path.join(docs, 'README.md'));
+  write(path.join(docs, 'README.md'), README);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:open-file')));
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('open-tab').click();
+  await expect(tabImage()).toBeVisible();
+  await page.getByRole('button', { name: /Open Folder for This/ }).click();
+  await expect(page.locator('.sidebar').getByText('docs', { exact: true })).toBeVisible();
+  await expect(page.getByText('Direct File Mode')).toHaveCount(0);
+});
+
+test('AC5: a drawing keeps its zoom while another one is shown', async () => {
+  await openFolder(`${README}\n\n`);
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  await settle();
+  await moveTo(tabImage(), OTHER);
+  await click();
+  await expect(page.locator('.tab--active')).toContainText('other.svg');
+  await settle();
+  await tabs().nth(1).click();
+  await expect(page.locator('.tab--active')).toContainText('drawing.svg');
+  await settle();
+  const fitted = (await tabImage().boundingBox())!.width;
+  await tabImage().hover();
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await settle();
+  const zoomed = (await tabImage().boundingBox())!.width;
+  expect(zoomed).toBeGreaterThan(fitted + 50);
+  await tabs().nth(2).click();
+  await expect(page.locator('.tab--active')).toContainText('other.svg');
+  await settle();
+  await tabs().nth(1).click();
+  await expect(page.locator('.tab--active')).toContainText('drawing.svg');
+  await settle();
+  expect((await tabImage().boundingBox())!.width).toBeCloseTo(zoomed, 0);
+});
+
 test('AC7: an SVG runs nothing, loads nothing and changes nothing around it', async () => {
   write(path.join(docs, 'images', 'hostile.svg'), `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
     width="600" height="200" viewBox="0 0 600 200" onload="document.title = 'run'">

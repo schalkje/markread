@@ -22,6 +22,9 @@ export interface DiagramTabViewProps {
   documentPath?: string;
   /** The folder that document was opened from */
   folderId?: string | null;
+  /** Whether the tab was shown before: it keeps its zoom then */
+  isFitted?: boolean;
+  onFitted?: () => void;
 }
 
 const ZOOM_STEP = 10;
@@ -31,6 +34,8 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   imageSrc,
   documentPath,
   folderId,
+  isFitted = false,
+  onFitted,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -38,7 +43,7 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [panStartOffset, setPanStartOffset] = useState({ x: 0, y: 0 });
-  const hasFitOnMount = useRef(false);
+  const hasFitOnMount = useRef(isFitted);
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const [imageState, setImageState] = useState<'loading' | 'shown' | 'failed'>('loading');
@@ -182,9 +187,10 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
     const timer = setTimeout(() => {
       applyFitZoom();
       hasFitOnMount.current = true;
+      onFitted?.();
     }, 50);
     return () => clearTimeout(timer);
-  }, [applyFitZoom, imageSrc, imageState]);
+  }, [applyFitZoom, imageSrc, imageState, onFitted]);
 
   // Listen for zoom:fit events from the header
   useEffect(() => {

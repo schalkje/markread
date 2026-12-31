@@ -4,7 +4,7 @@
 
 import { readFile } from 'fs/promises';
 import { fileURLToPath } from 'url';
-import { getImageType, pathOfMdFileUrl } from '../../shared/utils/images';
+import { detectImageType, getImageType, pathOfMdFileUrl } from '../../shared/utils/images';
 
 const MAX_SIZE = 100 * 1024 * 1024;
 
@@ -16,6 +16,12 @@ export interface ImageData {
 /** The bytes of the text in a `data:` address. A browser accepts a % that starts no code. */
 const decodeBytes = (text: string): Buffer => Buffer.concat(text.split(/((?:%[0-9a-f]{2})+)/i)
   .map((part, i) => (i % 2 ? Buffer.from(part.replace(/%/g, ''), 'hex') : Buffer.from(part))));
+
+function withDetectedType(bytes: Buffer): ImageData {
+  const type = detectImageType(bytes);
+  if (!type) throw new Error('This is not an image');
+  return { bytes, type };
+}
 
 /** Not every server tells the size beforehand, so stop when there is too much */
 async function readBody(response: Response): Promise<Buffer> {
@@ -46,12 +52,15 @@ export async function readImage(src: string, fetchUrl: (url: string) => Promise<
     const response = await fetchUrl(src);
     if (!response.ok) throw new Error(`The image could not be loaded (${response.status})`);
     const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    if (!type.startsWith('image/')) throw new Error('This is not an image');
-    return { bytes: await readBody(response), type };
+    if (type.startsWith('image/')) return { bytes: await readBody(response), type };
+    // A store of files often gives every file a general type
+    if (!/^($|(application|binary)\/octet-stream$)/.test(type)) throw new Error('This is not an image');
+    return withDetectedType(await readBody(response));
   }
 
   const filePath = /^file:/i.test(src) ? fileURLToPath(src) : pathOfMdFileUrl(src);
-  const type = filePath && getImageType(filePath);
-  if (!filePath || !type) throw new Error('This is not an image');
-  return { bytes: await readFile(filePath), type };
+  if (!filePath) throw new Error('This is not an image');
+  const type = getImageType(filePath);
+  const bytes = await readFile(filePath);
+  return type ? { bytes, type } : withDetectedType(bytes);
 }

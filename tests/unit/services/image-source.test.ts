@@ -45,13 +45,25 @@ describe('readImage', () => {
     expect(await readImage('https://a.test/a', web)).toEqual({ bytes: Buffer.from('x'), type: 'image/svg+xml' });
   });
 
+  it('looks at the bytes when the name or the server does not tell', async () => {
+    const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const store = async () => new Response(png, { headers: { 'content-type': 'binary/octet-stream' } });
+    expect(await readImage('https://a.test/photo.png', store)).toEqual({ bytes: png, type: 'image/png' });
+    const folder = mkdtempSync(join(tmpdir(), 'markread-34-'));
+    writeFileSync(join(folder, 'photo'), Buffer.from('ffd8ffe0', 'hex'));
+    writeFileSync(join(folder, 'secret.txt'), 'password');
+    expect((await readImage(toMdFileUrl(join(folder, 'photo')), noWeb)).type).toBe('image/jpeg');
+    await expect(readImage(toMdFileUrl(join(folder, 'secret.txt')), noWeb)).rejects.toThrow('not an image');
+    await expect(readImage('https://a.test/a.png', async () => new Response('page'))).rejects.toThrow('not an image');
+  });
+
   it('refuses what is not an image', async () => {
     const page = async () => new Response('x', { headers: { 'content-type': 'text/html' } });
     const missing = async () => new Response('x', { status: 404, headers: { 'content-type': 'image/png' } });
     await expect(readImage('https://a.test/a.png', page)).rejects.toThrow('not an image');
     await expect(readImage('https://a.test/a.png', missing)).rejects.toThrow('404');
     for (const src of [
-      'mdfile:///C:/Users/me/secret.txt', 'file:///C:/secret.txt', 'C:\\secret.png', 'http://a.test/a.png', 'data:text/html,x',
+      'C:\\secret.png', 'http://a.test/a.png', 'data:text/html,x',
     ]) await expect(readImage(src, noWeb)).rejects.toThrow('not an image');
     expect(noWeb).not.toHaveBeenCalled();
   });

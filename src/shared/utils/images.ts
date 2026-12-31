@@ -7,6 +7,10 @@ const IMAGE_TYPES = new Map(Object.entries({
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  jpe: 'image/jpeg',
+  jfif: 'image/jpeg',
+  pjpeg: 'image/jpeg',
+  pjp: 'image/jpeg',
   gif: 'image/gif',
   apng: 'image/apng',
   webp: 'image/webp',
@@ -36,6 +40,19 @@ export function pathOfMdFileUrl(src: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The type of an image by its first bytes, for one whose name or server does not tell */
+export function detectImageType(bytes: Uint8Array): string | undefined {
+  const start = String.fromCharCode(...bytes.subarray(0, 1024));
+  if (start.startsWith('\x89PNG\r\n')) return 'image/png';
+  if (start.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (/^GIF8[79]a/.test(start)) return 'image/gif';
+  if (/^RIFF[^]{4}WEBP/.test(start)) return 'image/webp';
+  if (/^[^]{4}ftypavi[fs]/.test(start)) return 'image/avif';
+  if (/^BM[^]{4}\0\0\0\0/.test(start)) return 'image/bmp';
+  if (/^\0\0\x01\0[^]\0?/.test(start)) return 'image/x-icon';
+  return undefined;
 }
 
 /** The name to save an image under, with an extension that fits its type */

@@ -177,6 +177,7 @@ const AppLayout: React.FC = () => {
   // T043: Diagram tab data. The document and its folder are for the links in the diagram (issue #36).
   const diagramDataRef = useRef<Map<string, {
     svgContent: string; mermaidCode: string; imageSrc?: string; documentPath?: string; folderId?: string | null;
+    isFitted?: boolean;
   }>>(new Map());
   // By the address of the tab, which a duplicate of the tab has as well
   const diagramOf = (filePath?: string | null) => diagramDataRef.current.get(filePath?.replace('diagram://', '') ?? '');
@@ -1943,9 +1944,10 @@ const AppLayout: React.FC = () => {
       const { activeTabId, tabs, invalidateTabCache } = useTabsStore.getState();
       const activeTab = activeTabId ? tabs.get(activeTabId) : null;
 
-      if (activeTab?.filePath.startsWith('diagram://')) {
-        window.dispatchEvent(new CustomEvent('image:refresh')); // DiagramTabView listens (issue #34)
-      } else if (activeTab?.filePath) {
+      // Images in a document or in their own tab (issue #34)
+      window.dispatchEvent(new CustomEvent('image:refresh'));
+
+      if (activeTab?.filePath && !activeTab.filePath.startsWith('diagram://')) {
         try {
           // Check if it's a git repository file or local file
           const folder = useFoldersStore.getState().folders.find(f => f.id === activeTab.folderId);
@@ -3776,6 +3778,11 @@ const AppLayout: React.FC = () => {
                       }
                     });
 
+                    // And so do the diagrams and images from those files
+                    diagramDataRef.current.forEach((data) => {
+                      if (data.documentPath?.startsWith(folderPath)) data.folderId = folderId;
+                    });
+
                     // Trigger a re-render by updating the store
                     useTabsStore.setState({ tabs: new Map(tabsStore.tabs) });
 
@@ -3921,6 +3928,7 @@ const AppLayout: React.FC = () => {
                                 filePath: filePath,
                                 title: fileName,
                                 folderId: activeFolderId,
+                                isDirectFile: false, // It can have been the tab of a drawing
                                 // Issue #29: a page opened fresh into the tab starts at the top-left
                                 ...(freshTab.filePath !== filePath ? { scrollPosition: 0, scrollLeft: 0, pendingFragment: null } : {}),
                               };
@@ -4397,11 +4405,16 @@ const AppLayout: React.FC = () => {
           ) : currentFile?.startsWith('diagram://') ? (
             <DiagramTabView
               key={activeTabId} // Each tab has its own size and links
-              imageSrc={diagramOf(currentFile)?.imageSrc}
-              svgContent={diagramOf(currentFile)?.svgContent || ''}
-              mermaidCode={diagramOf(currentFile)?.mermaidCode || ''}
-              documentPath={diagramOf(currentFile)?.documentPath}
-              folderId={diagramOf(currentFile)?.folderId}
+              imageSrc={diagramOf(activeTab?.filePath)?.imageSrc}
+              svgContent={diagramOf(activeTab?.filePath)?.svgContent || ''}
+              mermaidCode={diagramOf(activeTab?.filePath)?.mermaidCode || ''}
+              documentPath={diagramOf(activeTab?.filePath)?.documentPath}
+              folderId={diagramOf(activeTab?.filePath)?.folderId}
+              isFitted={diagramOf(activeTab?.filePath)?.isFitted}
+              onFitted={() => {
+                const data = diagramOf(activeTab?.filePath);
+                if (data) data.isFitted = true;
+              }}
             />
           ) : (
             <MarkdownViewer
