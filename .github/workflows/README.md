@@ -4,7 +4,7 @@ This directory contains the CI/CD workflows for MarkRead.
 
 ## Active Workflows
 
-### `ci.yml` - Continuous Integration
+### `app-ci.yml` - Continuous Integration
 **Purpose**: Validate every code change  
 **Triggers**: 
 - Push to `main` or `develop` branches
@@ -46,15 +46,26 @@ This directory contains the CI/CD workflows for MarkRead.
 
 ---
 
+### Gimli workflows
+Written by `/gimli:setup`, which overwrites edits to them:
+
+- `ci.yml`: runs Gimli's traceability check on `docs/specs`; passes with a notice while there are no specs
+- `claude-code-review.yml`: AI review when a pull request is marked ready
+- `claude.yml`: answers `@claude` mentions
+
+**Requirements**: the Claude GitHub App and the secret `CLAUDE_CODE_OAUTH_TOKEN`
+
+---
+
 ## Archived Workflows
 
 ### `build-and-sign.yml.old`
-- Previous combined workflow (replaced by `ci.yml` + `release.yml`)
+- Previous combined workflow (replaced by `app-ci.yml` + `release.yml`)
 - Kept for reference during transition
 
 ### `build.yml.old`
 - Original basic build workflow
-- Superseded by more comprehensive `ci.yml`
+- Superseded by more comprehensive `app-ci.yml`
 
 ---
 

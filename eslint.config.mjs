@@ -23,6 +23,8 @@ export default [
       '*.bundle.js',
       '*.log',
       '.vscode/**',
+      // Other checkouts of this repository, one per issue
+      '.claude/worktrees/**',
       '.idea/**',
       '.DS_Store',
       'Thumbs.db',
