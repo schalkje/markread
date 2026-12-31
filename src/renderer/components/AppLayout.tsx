@@ -179,8 +179,9 @@ const AppLayout: React.FC = () => {
     svgContent: string; mermaidCode: string; imageSrc?: string; documentPath?: string; folderId?: string | null;
     isFitted?: boolean;
   }>>(new Map());
-  // By the address of the tab, which a duplicate of the tab has as well
-  const diagramOf = (filePath?: string | null) => diagramDataRef.current.get(filePath?.replace('diagram://', '') ?? '');
+  // The address of the tab is diagram://<id>/<title>. A duplicate of the tab has the same one.
+  const diagramOf = (filePath?: string | null) =>
+    (filePath?.startsWith('diagram://') ? diagramDataRef.current.get(filePath.split('/')[2]) : undefined);
 
   // T055: Ref for the main content container (used by copy shortcuts)
   const mainContentRef = useRef<HTMLDivElement>(null);
@@ -1532,19 +1533,22 @@ const AppLayout: React.FC = () => {
       const source = sourceTabId ? tabs.get(sourceTabId) : undefined;
       // From the tab of a diagram or an image, the document is that of the tab
       const from = diagramOf(source?.filePath);
+      const tabTitle: string = title || heading || 'Diagram';
+      // The tab belongs to the folder of its document, as a tab with a document does
+      const tabFolderId: string | null = folderId ?? (from ? from.folderId : source?.folderId) ?? null;
       diagramDataRef.current.set(diagramTabId, {
         svgContent,
         mermaidCode,
         imageSrc,
         documentPath: from ? from.documentPath : source?.filePath,
-        folderId: folderId ?? (from ? from.folderId : source?.folderId),
+        folderId: tabFolderId,
       });
 
       // Create a new tab for the diagram
       addTab({
         id: diagramTabId,
-        filePath: `diagram://${diagramTabId}`,
-        title: title || heading || 'Diagram',
+        filePath: `diagram://${diagramTabId}/${tabTitle.replace(/[/\\]/g, '-')}`,
+        title: tabTitle,
         scrollPosition: 0,
         zoomLevel: 100,
         searchState: null,
@@ -1555,8 +1559,8 @@ const AppLayout: React.FC = () => {
         currentHistoryIndex: -1,
         forwardHistory: [],
         createdAt: Date.now(),
-        folderId: null,
-        isDirectFile: true,
+        folderId: tabFolderId,
+        isDirectFile: !tabFolderId,
       });
     };
 
@@ -3652,10 +3656,7 @@ const AppLayout: React.FC = () => {
             {sidebarView === 'files' && (() => {
               const activeTabId = useTabsStore.getState().activeTabId;
               const activeTab = tabs.size > 0 ? Array.from(tabs.values()).find(t => t.id === activeTabId) : null;
-              // The tab of a diagram or an image belongs to the folder of its document
-              const isDirect = (tab: Tab) => tab.isDirectFile
-                && !folders.some((f) => f.id === activeFolderId && f.id === diagramOf(tab.filePath)?.folderId);
-              const isDirectFile = !!activeTab && isDirect(activeTab);
+              const isDirectFile = activeTab?.isDirectFile === true;
 
               console.log('[AppLayout] Sidebar files view - checking modes:', {
                 tabsCount: tabs.size,
@@ -3676,7 +3677,7 @@ const AppLayout: React.FC = () => {
 
               // Mode 2: Direct file mode
               if (isDirectFile) {
-                const directFileTabs = Array.from(tabs.values()).filter(isDirect);
+                const directFileTabs = Array.from(tabs.values()).filter(t => t.isDirectFile);
                 const { setActiveTab } = useTabsStore.getState();
 
                 const handleOpenFolderForFile = async () => {
@@ -3760,15 +3761,21 @@ const AppLayout: React.FC = () => {
                       }
                     }
 
+                    // A diagram or an image goes with its document
+                    const isInFolder = (tab: Tab) => !!tab.isDirectFile
+                      && (diagramOf(tab.filePath)?.documentPath ?? tab.filePath).startsWith(folderPath);
+
                     // Convert all direct file tabs for files in this folder to folder-associated tabs
                     const tabsStore = useTabsStore.getState();
                     const tabsToConvert = Array.from(tabsStore.tabs.values()).filter(
-                      t => t.isDirectFile && t.filePath.startsWith(folderPath)
+                      isInFolder
                     );
 
                     // Update each tab to associate it with the folder
                     tabsStore.tabs.forEach((tab) => {
-                      if (tab.isDirectFile && tab.filePath.startsWith(folderPath)) {
+                      if (isInFolder(tab)) {
+                        const diagram = diagramOf(tab.filePath);
+                        if (diagram) diagram.folderId = folderId;
                         const updatedTab = {
                           ...tab,
                           folderId: folderId,
@@ -3776,11 +3783,6 @@ const AppLayout: React.FC = () => {
                         };
                         tabsStore.tabs.set(tab.id, updatedTab);
                       }
-                    });
-
-                    // And so do the diagrams and images from those files
-                    diagramDataRef.current.forEach((data) => {
-                      if (data.documentPath?.startsWith(folderPath)) data.folderId = folderId;
                     });
 
                     // Trigger a re-render by updating the store
@@ -3928,7 +3930,6 @@ const AppLayout: React.FC = () => {
                                 filePath: filePath,
                                 title: fileName,
                                 folderId: activeFolderId,
-                                isDirectFile: false, // It can have been the tab of a drawing
                                 // Issue #29: a page opened fresh into the tab starts at the top-left
                                 ...(freshTab.filePath !== filePath ? { scrollPosition: 0, scrollLeft: 0, pendingFragment: null } : {}),
                               };

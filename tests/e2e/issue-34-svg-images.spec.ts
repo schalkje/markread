@@ -500,6 +500,20 @@ test('AC1: links around a shape from elsewhere in the file, and around all of a 
   await expect(preview()).toHaveCount(0);
 });
 
+test('AC1: a font in the SVG does not take its other styles from the links', async () => {
+  write(path.join(docs, 'images', 'styled.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
+<style>@font-face { font-family: x; src: url(data:font/woff2;base64,AA) } .off { display: none }
+.moved { background: url(https://evil.test/a); transform: translate(300px, 0) }</style>
+<a href="hidden.md" class="off"><rect width="600" height="200"/></a>
+<a href="moved.md" class="moved"><rect x="10" y="10" width="100" height="80"/></a></svg>`);
+  await openFolder('# Readme\n\n![Styled](images/styled.svg)\n');
+  await moveTo(image('Styled'), { x: 350, y: 50 });
+  await expect(preview()).toContainText('moved.md');
+  await moveTo(image('Styled'), { x: 50, y: 50 });
+  await expect(preview()).toHaveCount(0);
+  expect(await requests()).toEqual([]);
+});
+
 test('AC1: after a refresh, a changed SVG in the document shows as it is now', async () => {
   await openFolder();
   await moveTo(image('A drawing'), NOTES);
@@ -519,6 +533,55 @@ test('AC6: choosing a file in the tree from the tab of a drawing keeps the tree'
   await settle();
   await expect(file).toBeVisible();
   await expect(page.getByText('Direct File Mode')).toHaveCount(0);
+});
+
+test('AC5: going back to a drawing gives its tab the name of the drawing again', async () => {
+  await openFolder();
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  await page.locator('.sidebar').getByText('README.md', { exact: true }).click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await settle();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(tabImage()).toBeVisible();
+  await expect(page.locator('.tab--active')).toContainText('drawing.svg');
+});
+
+test('AC6: with two folders open, the tab of a drawing shows the folder it came from', async () => {
+  const second = path.join(root, 'Second');
+  write(path.join(second, 'README.md'), '# Second\n');
+  write(path.join(second, 'only-second.md'), '# Only\n');
+  await openFolder();
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  const switcher = page.locator('[class*="folder-switcher"]').first();
+  await expect(switcher).toContainText('My Docs');
+
+  await electronApp.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+  }, second);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:open-folder')));
+  await expect(viewer().locator('h1')).toHaveText('Second');
+  await tabs().filter({ hasText: 'drawing.svg' }).click();
+  await expect(tabImage()).toBeVisible();
+  await expect(switcher).toContainText('My Docs');
+  await expect(page.locator('.sidebar').getByText('docs', { exact: true })).toBeVisible();
+  await expect(page.locator('.sidebar').getByText('only-second.md')).toHaveCount(0);
+});
+
+test('AC4: the save dialog belongs to the window with the image', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NO_LINK);
+  await electronApp.evaluate(({ dialog, BrowserWindow }) => {
+    // The window that asks is not the first one
+    BrowserWindow.fromWebContents = () => ({ marker: 'asking window' }) as unknown as Electron.BrowserWindow;
+    dialog.showSaveDialog = (async (parent: unknown) => {
+      (globalThis as any).asked = parent;
+      return { canceled: true, filePath: '' };
+    }) as unknown as typeof dialog.showSaveDialog;
+  });
+  await button('download').click();
+  await expect.poll(asked).toEqual({ marker: 'asking window' });
 });
 
 test('AC5: the folder of a document can be opened from the tab of its image', async () => {

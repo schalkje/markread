@@ -12,7 +12,7 @@ describe('createLinkCopy', () => {
   it('keeps shapes and both kinds of link', () => {
     const copy = createLinkCopy(svg(`<g transform="scale(2)">${LINK}</g><a xlink:href="b.md#c" target="_blank"><text x="1">B</text></a>`), size)!;
     const links = [...copy.querySelectorAll('a')];
-    expect(links.map((a) => a.getAttribute('href') ?? a.getAttribute('xlink:href'))).toEqual(['a.md', 'b.md#c']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['a.md', 'b.md#c']);
     expect(links[1].getAttribute('target')).toBe('_blank');
     expect(copy.querySelector('g')?.getAttribute('transform')).toBe('scale(2)');
   });
@@ -59,6 +59,22 @@ describe('createLinkCopy', () => {
     const copy = copyOf(content + LINK);
     expect(copy).toContain('a.md');
     expect(copy).not.toContain(trace);
+  });
+
+  it('leaves out shapes that are not drawn themselves, with what is in them', () => {
+    for (const name of ['mask', 'clipPath', 'pattern', 'marker', 'linearGradient', 'unknown']) {
+      const copy = createLinkCopy(svg(`<a href="a.md"><${name}><g><circle r="9"/></g></${name}><rect width="5"/></a>`), size)!;
+      expect(copy.querySelector('circle'), name).toBeNull();
+      expect(copy.querySelectorAll('a > rect')).toHaveLength(1);
+    }
+    expect(copyOf('<a href="a.md"><switch><foreignObject>x.test</foreignObject><text>T</text></switch></a>')).toMatch(/<g><text>T/);
+  });
+
+  it('knows links and shapes by what they are, whatever their prefix', () => {
+    const copy = createLinkCopy('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink">'
+      + '<s:a l:href="a.md"><s:rect width="5"/></s:a><a href="no.md"/></s:svg>', size)!;
+    expect([...copy.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['a.md']);
+    expect(copy.querySelector('a > rect')).not.toBeNull();
   });
 
   it('keeps a style that uses a gradient of the SVG itself', () => {

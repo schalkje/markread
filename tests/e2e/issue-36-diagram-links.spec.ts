@@ -292,7 +292,8 @@ test('AC4, AC5: a heading and an external link work in the separate tab of a dia
   await expect(link('Folder')).toBeVisible();
 });
 
-test('AC4: a diagram whose folder is closed opens documents on their own', async () => {
+// The tab of a diagram belongs to the folder of its document since issue #34
+test('AC4: a diagram keeps its folder open, and opens documents in it, when its document is closed', async () => {
   await openFolder();
   await openDiagramInTab();
   await expect(tabs()).toHaveCount(2);
@@ -302,8 +303,8 @@ test('AC4: a diagram whose folder is closed opens documents on their own', async
   await tabs().first().click(); // Home stays on the screen until then (#40)
   await page.locator('.diagram-tab-view svg a').filter({ hasText: 'Stage' }).click();
   await expect(viewer().locator('h1')).toHaveText('Lifecycle');
-  // The sidebar lists it with the other files that have no folder
-  await expect(page.getByRole('heading', { name: 'Open Files (2)' })).toBeVisible();
+  await expect(page.locator('.sidebar').getByText('README.md', { exact: true })).toBeVisible();
+  await expect(page.getByText('Direct File Mode')).toHaveCount(0);
 });
 
 test('AC5: a double click on an external link leaves the question on the screen', async () => {

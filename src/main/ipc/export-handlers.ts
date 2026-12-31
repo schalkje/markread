@@ -522,7 +522,7 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
     }
   });
 
-  ipcMain.handle('image:save', async (_event, payload) => {
+  ipcMain.handle('image:save', async (event, payload) => {
     try {
       const { src, pngDataBase64 } = ImageSchema.parse(payload);
       const { bytes, type } = await readImage(src, fetchUrl);
@@ -533,7 +533,9 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
         : [{ name: 'All Files', extensions: ['*'] }];
       if (pngDataBase64) filters.push({ name: 'PNG Image', extensions: ['png'] });
 
-      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, { title: 'Save Image', defaultPath, filters });
+      const { canceled, filePath } = await dialog.showSaveDialog(
+        BrowserWindow.fromWebContents(event.sender) ?? mainWindow, { title: 'Save Image', defaultPath, filters }
+      );
       if (canceled || !filePath) return { success: false, cancelled: true };
       const asPng = pngDataBase64 && filePath.toLowerCase().endsWith('.png');
       fs.writeFileSync(filePath, asPng ? Buffer.from(pngDataBase64, 'base64') : bytes);
