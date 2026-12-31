@@ -29,6 +29,10 @@ flowchart LR
   web --> folder[Folder]
   click web "${ADDRESS}" _blank
   click folder "notes/"
+  folder --> sharp[Sharp]
+  click sharp "docs/C%23%20notes.md#two"
+  sharp --> back[Backslash]
+  click back "docs\\readme.md"
 \`\`\`
 
 \`\`\`mermaid
@@ -123,6 +127,8 @@ test.beforeEach(async () => {
   docs = path.join(root, 'My Docs');
   write(path.join(docs, 'README.md'), README);
   write(path.join(docs, 'notes', 'one.md'), '# One\n');
+  write(path.join(docs, 'docs', 'C# notes.md'), `# Sharp\n\n${FILLER}\n## Two\n\n${FILLER}`);
+  write(path.join(docs, 'docs', 'readme.md'), '# Inner\n');
   write(path.join(docs, 'docs', 'lifecycle.md'), `# Lifecycle\n\n${FILLER}\n## 2. Refine\n\n${FILLER}`);
   // Settings as an earlier version stored them, without a choice of the reader
   write(path.join(root, 'user-data', 'settings.json'),
@@ -166,6 +172,19 @@ test('AC2: Ctrl on a link in the text opens a new tab at the heading', async () 
   await expect(tabs()).toHaveCount(2);
   await expect(viewer().locator('h1')).toHaveText('Lifecycle');
   await expectAtTop('2. Refine');
+});
+
+test('AC1, AC4: an address in a diagram counts as it is written, also in its own tab', async () => {
+  await openFolder();
+  await openDiagramInTab();
+  const link = page.locator('.diagram-tab-view svg a').filter({ hasText: 'Sharp' });
+  await link.click();
+  await expect(viewer().locator('h1')).toHaveText('Sharp');
+  await expectAtTop('Two');
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await node('Backslash').click();
+  await expect(viewer().locator('h1')).toHaveText('Inner');
 });
 
 test('AC2: a state diagram link opens in the same tab, although Mermaid gives it _blank', async () => {
@@ -285,6 +304,21 @@ test('AC5: a double click on an external link leaves the question on the screen'
   expect(await openedInBrowser()).toEqual([]);
 });
 
+test('AC5: Enter held on an external link does not answer the question', async () => {
+  await openFolder();
+  await viewer().getByRole('link', { name: 'Text link' }).focus();
+  await page.keyboard.down('Enter');
+  await expect(question()).toBeVisible();
+  await settle();
+  await page.keyboard.down('Enter'); // A repeat, because it was not released
+  await settle();
+  expect(await openedInBrowser()).toEqual([]);
+  expect(await question().count()).toBe(1);
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect.poll(openedInBrowser).toHaveLength(1);
+});
+
 test('AC5: an external link opens in the browser after a question', async () => {
   await openFolder();
   await node('Web').click();
@@ -347,6 +381,31 @@ test('AC6: "Don\'t ask again" saves only that choice', async () => {
   const stored = () => JSON.parse(fs.readFileSync(file, 'utf-8')).settings;
   await expect.poll(() => stored().behavior?.confirmExternalLinks).toBe(false);
   expect(stored().appearance.contentFontSize).toBe(23);
+});
+
+test('AC6: settings that cannot be read are not replaced by the defaults', async () => {
+  const file = path.join(root, 'user-data', 'settings.json');
+  await openFolder();
+  write(file, JSON.stringify({ settings: { appearance: { contentFontSize: 23 } } }));
+  await node('Web').click();
+  await question().getByLabel("Don't ask again").check();
+  await electronApp.evaluate(() => {
+    const fs = (process as any).getBuiltinModule('fs');
+    const read = fs.readFileSync;
+    (globalThis as any).refused = 0;
+    fs.readFileSync = (name: any, ...rest: any[]) => {
+      if (String(name).endsWith('settings.json') && !(globalThis as any).refused) {
+        (globalThis as any).refused = 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return read(name, ...rest);
+    };
+  });
+  await question().getByRole('button', { name: 'Open', exact: true }).click();
+  await expect.poll(openedInBrowser).toHaveLength(1);
+  await settle(); await settle();
+  expect(await electronApp.evaluate(() => (globalThis as any).refused)).toBe(1);
+  expect(JSON.parse(fs.readFileSync(file, 'utf-8')).settings.appearance.contentFontSize).toBe(23);
 });
 
 test('AC7: nothing in a document makes the window show another page or open a window', async () => {

@@ -36,10 +36,14 @@ export interface LinkSource {
 
 type Destination = 'here' | 'new-tab' | 'new-window';
 
-/** The link at this place in the page. Mermaid writes `xlink:href`, HTML `href`. */
+/**
+ * The link at this place in the page. Mermaid writes `xlink:href`, HTML `href`. For an address
+ * that Mermaid changed, `data-written-href` has the one in the source of the diagram.
+ */
 function findLink(target: EventTarget | null): { href: string; newTab: boolean } | null {
   const element = target instanceof Element ? target.closest('a') : null;
-  const href = element?.getAttribute('href') ?? element?.getAttribute('xlink:href');
+  const href = (element instanceof SVGElement && element.getAttribute('data-written-href'))
+    || (element?.getAttribute('href') ?? element?.getAttribute('xlink:href'));
   if (!element || !href) return null;
   // Class and state diagrams get `_blank` from Mermaid itself, so only a flowchart tells what the
   // author asked for

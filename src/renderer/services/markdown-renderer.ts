@@ -24,6 +24,7 @@ import deflist from 'markdown-it-deflist';
 import container from 'markdown-it-container';
 // @ts-expect-error - highlightjs-copy may not have types
 import CopyButtonPlugin from 'highlightjs-copy';
+import { getWrittenAddresses } from '@shared/utils/diagram-links';
 import { headingIdsPlugin, type OutlineHeading } from '@shared/utils/outline';
 
 /**
@@ -296,6 +297,15 @@ function cleanupMermaidInlineStyles(diagram: HTMLElement): void {
   });
 }
 
+/** Issue #36: keep the address of a link as the author wrote it, for follow-link.ts */
+function keepWrittenAddresses(diagram: HTMLElement, code: string): void {
+  const written = getWrittenAddresses(code);
+  diagram.querySelectorAll('svg a').forEach((link) => {
+    const address = written.get(link.getAttribute('href') ?? link.getAttribute('xlink:href') ?? '');
+    if (address) link.setAttribute('data-written-href', address);
+  });
+}
+
 /**
  * Render Mermaid diagrams in the DOM
  * Should be called after markdown HTML is inserted
@@ -326,6 +336,7 @@ export async function renderMermaidDiagrams(container: HTMLElement): Promise<voi
 
       // Clean up inline !important styles that interfere with CSS
       cleanupMermaidInlineStyles(diagram);
+      keepWrittenAddresses(diagram, code);
 
       console.log(`[Mermaid] Diagram ${i + 1} rendered successfully`);
     } catch (err) {
