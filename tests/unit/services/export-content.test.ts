@@ -1,0 +1,105 @@
+/**
+ * Unit Tests: images in a PDF export (issue #33)
+ *
+ * The HTML comes from markdown-it, as in the export, because its encoding of
+ * image addresses is what went wrong.
+ */
+
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import MarkdownIt from 'markdown-it';
+import { embedImages, toWarnings } from '../../../src/main/services/export/export-content';
+import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
+
+const md = new MarkdownIt({ html: true, linkify: true, typographer: true });
+const NAMES = ['plain.png', 'my image.png', 'C# notes.png', '100% done.png', 'this & that.png', 'copy (1).png', "it's.png", 'été.png'];
+
+let root: string;
+let documentPath: string;
+
+/** What a file with this content looks like in the page */
+const data = (content: string, mime = 'image/png') => `src="data:${mime};base64,${Buffer.from(content).toString('base64')}"`;
+const embed = (markdown: string) => embedImages(md.render(markdown), documentPath);
+
+beforeAll(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-export-'));
+  documentPath = path.join(root, 'doc.md');
+  fs.mkdirSync(path.join(root, 'my images'));
+  for (const name of NAMES) {
+    fs.writeFileSync(path.join(root, name), name);
+    fs.writeFileSync(path.join(root, 'my images', name), `sub ${name}`);
+  }
+  fs.writeFileSync(path.join(root, 'a%20b.png'), 'literal');
+  fs.writeFileSync(path.join(root, 'drawing.svg'), '<svg/>');
+});
+
+afterAll(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe('embedImages', () => {
+  it.each(NAMES)('embeds %s, written with encoding and between angle brackets', async (name) => {
+    expect(await embed(`![](${encodeURIComponent(name).replace(/[()]/g, '\\$&')})`)).toContain(data(name));
+    expect(await embed(`![](<${name.replace('%', '%25')}>)`)).toContain(data(name));
+    expect(await embed(`![](<my images/${name.replace('%', '%25')}>)`)).toContain(data(`sub ${name}`));
+  });
+
+  it('embeds a file whose name really has %20 in it', async () => {
+    expect(await embed('![](a%20b.png)')).toContain(data('literal'));
+  });
+
+  it('embeds images with a complete address, also without a document', async () => {
+    const file = path.join(root, 'C# notes.png');
+    expect(await embedImages(`<img src="${toMdFileUrl(file)}">`, null)).toContain(data('C# notes.png'));
+    expect(await embedImages(`<img src="${toMdFileUrl(file).replace('mdfile:', 'file:')}">`, null)).toContain(data('C# notes.png'));
+  });
+
+  it('reads the src of an HTML tag, whatever else the tag has', async () => {
+    const html = `<p><img alt="a > b src=other.png" SRC='my image.png' width=20><img src=plain.png></p>`;
+    const result = await embedImages(html, documentPath);
+    expect(result).toContain(data('my image.png'));
+    expect(result).toContain(data('plain.png'));
+    expect(result).toContain('width=20');
+    expect(result.match(/<img /g)).toHaveLength(2);
+  });
+
+  it('gives an SVG its own type', async () => {
+    expect(await embed('![](drawing.svg)')).toContain(data('<svg/>', 'image/svg+xml'));
+  });
+
+  it('keeps an image that is not there, with its name as the reader knows it', async () => {
+    expect(await embed('![](not%20here.png)')).toContain('src="not%20here.png" loading="eager" data-export-name="not here.png"');
+    expect(await embed('![](<my images>)')).toContain('data-export-name="my images"');
+    expect(await embedImages('<img src="my image.png">', null)).toContain('src="my image.png"');
+  });
+
+  it('leaves the address of an image on the internet as it is', async () => {
+    expect(await embed('![](https://example.com/a%20b.png?x=1&y=2)')).toContain(
+      'src="https://example.com/a%20b.png?x=1&amp;y=2" loading="lazy" data-export-name="https://example.com/a%20b.png?x=1&amp;y=2"');
+  });
+
+  it('changes nothing else', async () => {
+    const html = md.render('# Title\n\n`<img src="my image.png">` and $& $1\n');
+    expect(await embedImages(html, documentPath)).toBe(html);
+  });
+});
+
+describe('toWarnings', () => {
+  it('names each item once per document, in the order of the documents', () => {
+    const image = (name: string, document: number | null) => ({ kind: 'image' as const, name, document });
+    expect(toWarnings([
+      image('a.png', 1),
+      image('a.png', 0),
+      image('a.png', 1),
+      { kind: 'diagram', name: 'Diagram 2', document: 0 },
+    ], ['one.md', 'sub/two.md'])).toEqual([
+      { kind: 'image', name: 'a.png', document: 'one.md' },
+      { kind: 'diagram', name: 'Diagram 2', document: 'one.md' },
+      { kind: 'image', name: 'a.png', document: 'sub/two.md' },
+    ]);
+    expect(toWarnings([image('a.png', null)], [])).toEqual([{ kind: 'image', name: 'a.png', document: undefined }]);
+    expect(toWarnings([], ['one.md'])).toEqual([]);
+  });
+});

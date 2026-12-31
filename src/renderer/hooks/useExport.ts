@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useExportStore } from '../stores/exportStore';
-import type { ExportOptions, FolderExportOptions } from '../../shared/types/export';
+import type { ExportOptions, ExportWarning, FolderExportOptions } from '../../shared/types/export';
 
 interface UseExportResult {
   // State
@@ -17,6 +17,8 @@ interface UseExportResult {
   progress: { filesProcessed: number; totalFiles: number; percentComplete: number; currentFile?: string };
   status: string;
   destination: string | null;
+  /** Images and diagrams that are missing from the PDF */
+  warnings: ExportWarning[];
 
   // Actions
   exportCurrentPage: (htmlContent: string, defaultFilename?: string, options?: Partial<ExportOptions>) => Promise<void>;
@@ -51,6 +53,7 @@ export function useExport(): UseExportResult {
   }>({ filesProcessed: 0, totalFiles: 1, percentComplete: 0 });
   const [liveStatus, setLiveStatus] = useState<string>('pending');
   const [destination, setDestination] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<ExportWarning[]>([]);
 
   // Listen for progress events from main process
   useEffect(() => {
@@ -59,6 +62,7 @@ export function useExport(): UseExportResult {
       if (data.progress) {
         setLiveProgress(data.progress);
       }
+      setWarnings(data.warnings ?? []);
       if (data.status) {
         setLiveStatus(data.status);
       }
@@ -91,6 +95,7 @@ export function useExport(): UseExportResult {
     setLiveProgress({ filesProcessed: 0, totalFiles: 1, percentComplete: 0 });
     setLiveStatus('pending');
     setDestination(null);
+    setWarnings([]);
     store.setShowProgressDialog(true);
 
     try {
@@ -123,6 +128,7 @@ export function useExport(): UseExportResult {
       if (result.job) {
         currentJobIdRef.current = result.job.id;
         setDestination(result.job.destination);
+        setWarnings(result.job.warnings ?? []);
         // Export completed (the IPC handler blocks until done)
         setLiveProgress({ filesProcessed: 1, totalFiles: 1, percentComplete: 100 });
         setLiveStatus('completed');
@@ -146,6 +152,7 @@ export function useExport(): UseExportResult {
     setLiveProgress({ filesProcessed: 0, totalFiles: 0, percentComplete: 0 });
     setLiveStatus('pending');
     setDestination(null);
+    setWarnings([]);
     store.setShowProgressDialog(true);
 
     try {
@@ -179,6 +186,7 @@ export function useExport(): UseExportResult {
       if (result.job) {
         currentJobIdRef.current = result.job.id;
         setDestination(result.job.destination);
+        setWarnings(result.job.warnings ?? []);
         // Export completed (the IPC handler blocks until done)
         setLiveProgress({
           filesProcessed: result.job.filesProcessed || 0,
@@ -205,6 +213,7 @@ export function useExport(): UseExportResult {
     setLiveProgress({ filesProcessed: 0, totalFiles: 1, percentComplete: 0 });
     setLiveStatus('pending');
     setDestination(null);
+    setWarnings([]);
     store.setShowProgressDialog(true);
 
     try {
@@ -239,6 +248,7 @@ export function useExport(): UseExportResult {
       if (result.job) {
         currentJobIdRef.current = result.job.id;
         setDestination(result.job.destination);
+        setWarnings(result.job.warnings ?? []);
         setLiveProgress({ filesProcessed: 1, totalFiles: 1, percentComplete: 100 });
         setLiveStatus('completed');
       }
@@ -323,6 +333,7 @@ export function useExport(): UseExportResult {
     progress: liveProgress,
     status: liveStatus,
     destination,
+    warnings,
     exportCurrentPage,
     exportFolder,
     exportFile,

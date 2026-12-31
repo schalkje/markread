@@ -17,6 +17,8 @@ export interface ExportJob {
   destination: string;
   options: ExportOptions;
   progress: ExportProgress;
+  /** What is missing from the PDF, once the export is completed */
+  warnings?: ExportWarning[];
   createdAt: Date;
   startedAt?: Date;
   completedAt?: Date;
@@ -37,6 +39,14 @@ export interface ExportProgress {
   filesProcessed: number;
   totalFiles: number;
   percentComplete: number;
+}
+
+/** An image or diagram that is not in the PDF (issue #33) */
+export interface ExportWarning {
+  kind: 'image' | 'diagram';
+  name: string;
+  /** Path of the document it is in, relative to the exported folder */
+  document?: string;
 }
 
 export interface ExportError {
@@ -233,6 +243,8 @@ export interface ExportLogEntry {
   status: 'completed' | 'failed' | 'cancelled';
   duration: number;
   filesProcessed: number;
+  /** Number of images and diagrams missing from the PDF */
+  warnings?: number;
   error?: {
     code: string;
     message: string;

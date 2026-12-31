@@ -1,0 +1,242 @@
+/**
+ * Issue #33: an image with a space in its name was missing from an exported PDF, without a word.
+ *
+ * Drives the built application (run `npm run build` first):
+ *   npx playwright test tests/e2e/issue-33-export-images.spec.ts
+ * Set EVIDENCE=1 to write a screenshot to docs/evidence/33/ and the exported PDF to test-results/.
+ *
+ * The application gets its own user data folder, so the test never touches the
+ * settings of an installed MarkRead. The system dialogs are replaced by stubs.
+ * Every image has its own size, by which the test finds it in the PDF.
+ */
+
+import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import * as path from 'path';
+import * as fs from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+
+const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/33');
+const NAMES = ['plain.png', 'my image.png', 'C# notes.png', '100% done.png', 'this & that.png', 'copy (1).png', "it's.png", 'été.png'];
+const DIAGRAM = '```mermaid\ngraph TD\n  A --> B\n```\n';
+
+let root: string;
+let docs: string;
+let pdf: string;
+let electronApp: ElectronApplication;
+let page: Page;
+
+function write(file: string, content: string | Buffer): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+/** A PNG with this width, 40 high */
+async function png(width: number): Promise<Buffer> {
+  return Buffer.from(await electronApp.evaluate(({ nativeImage }, w) => {
+    const pixels = Buffer.alloc(w * 40 * 4);
+    for (let i = 0; i < pixels.length; i += 4) pixels.writeUInt32LE(0xff0969da, i);
+    return nativeImage.createFromBitmap(pixels, { width: w, height: 40 }).toPNG().toString('base64');
+  }, width), 'base64');
+}
+
+/** The widths of the images in the PDF, smallest first */
+function widthsInPdf(): number[] {
+  const text = fs.readFileSync(pdf, 'latin1');
+  const widths = [...text.matchAll(/<<[^>]*\/Subtype\s*\/Image[^>]*>>/g)]
+    .filter((image) => /\/Height 40\b/.test(image[0]))
+    .map((image) => Number(/\/Width (\d+)/.exec(image[0])?.[1]));
+  return [...new Set(widths)].sort((a, b) => a - b);
+}
+
+const dialog = (): Locator => page.locator('.export-progress-dialog');
+const warnings = (): Locator => dialog().locator('.export-progress__warnings li');
+
+async function openFolder(): Promise<void> {
+  await page.locator('.folder-opener__button').click();
+  await expect(page.locator('.markdown-viewer__buffer--active h1')).toHaveText('Readme');
+}
+
+/** Export from the File menu, and wait for the result */
+async function exportFromMenu(item: 'Export to PDF' | 'Export Folder to PDF'): Promise<void> {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.locator('.title-bar__dropdown').getByText(item, { exact: true }).click();
+  await expect(dialog().getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 45000 });
+  expect(fs.readFileSync(pdf, 'latin1').startsWith('%PDF-')).toBe(true);
+}
+
+async function expectNothingMissing(): Promise<void> {
+  await expect(dialog().locator('.export-progress__message')).toHaveText('Export completed successfully!');
+  expect(await warnings().count()).toBe(0);
+}
+
+test.beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-33-'));
+  docs = path.join(root, 'My Docs');
+  pdf = path.join(root, 'result.pdf');
+
+  electronApp = await electron.launch({
+    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
+    timeout: 60000,
+  });
+  page = await electronApp.firstWindow();
+  await page.waitForLoadState('domcontentloaded');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator('.folder-opener__button')).toBeVisible();
+  // Playwright can lose its connection to the main process while the application starts
+  await expect(() => electronApp.evaluate(({ dialog }, [folder, file]) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as typeof dialog.showSaveDialog;
+  }, [docs, pdf])).toPass({ timeout: 10000 });
+});
+
+test.afterEach(async () => {
+  await electronApp?.close();
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+/** README.md with every name next to it and in a folder with a space; gives the widths to expect */
+async function writeManyNames(): Promise<number[]> {
+  const widths: number[] = [];
+  const lines = ['# Readme\n'];
+  for (const [i, name] of NAMES.entries()) {
+    write(path.join(docs, name), await png(101 + i));
+    write(path.join(docs, 'my images', name), await png(201 + i));
+    lines.push(`\`${name}\``, `![](${encodeURIComponent(name).replace(/[()]/g, '\\$&')})`, `![](<my images/${name.replace('%', '%25')}>)`);
+    widths.push(101 + i, 201 + i);
+  }
+  write(path.join(docs, 'README.md'), lines.join('\n\n'));
+  return widths.sort((a, b) => a - b);
+}
+
+test('AC1, AC2, AC3: exporting the current page embeds images whatever their name', async () => {
+  const widths = await writeManyNames();
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(widthsInPdf()).toEqual(widths);
+  await expectNothingMissing();
+  if (process.env.EVIDENCE) {
+    fs.copyFileSync(pdf, path.join(__dirname, '../../test-results/issue-33.pdf'));
+  }
+});
+
+test('AC2, AC3: exporting a folder embeds the same images, also from a document in a subfolder', async () => {
+  const widths = await writeManyNames();
+  write(path.join(docs, 'sub folder', 'page.md'), '# Page\n\n![](../my%20images/up%20here.png)\n');
+  write(path.join(docs, 'my images', 'up here.png'), await png(301));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([...widths, 301]);
+  await expectNothingMissing();
+});
+
+test('AC1, AC3: exporting a file from the file tree embeds both ways of writing a name', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  write(path.join(docs, 'other.md'), '# Other\n\n![](my%20image.png)\n\n![](<second image.png>)\n');
+  write(path.join(docs, 'my image.png'), await png(101));
+  write(path.join(docs, 'second image.png'), await png(102));
+  await openFolder();
+  await page.locator('.file-tree').getByTitle(path.join(docs, 'other.md'), { exact: true }).click({ button: 'right' });
+  await page.getByText('Export to PDF', { exact: true }).click();
+  await expect(dialog().getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 45000 });
+  expect(widthsInPdf()).toEqual([101, 102]);
+  await expectNothingMissing();
+});
+
+test('AC3, AC4: a page without a file embeds images and names what is missing', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  write(path.join(docs, 'my image.png'), await png(101));
+  const address = `mdfile:///${encodeURI(path.join(docs, 'my image.png').replace(/\\/g, '/'))}`;
+  const result = await page.evaluate((src) => (window as unknown as {
+    exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean; job?: { warnings?: unknown } }> };
+  }).exportApi.exportToPdf({ htmlContent: `<body><img src="${src}"><img src="gone%20away.png"></body>` }), address);
+  expect(result.success).toBe(true);
+  expect(widthsInPdf()).toEqual([101]);
+  expect(result.job?.warnings).toEqual([{ kind: 'image', name: 'gone away.png' }]);
+});
+
+test('AC4, AC5, AC6: the dialog names what is missing, and the PDF has the rest', async () => {
+  const closed = await new Promise<string>((resolve) => {
+    const server = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as net.AddressInfo;
+      server.close(() => resolve(`https://127.0.0.1:${port}/logo.png`));
+    });
+  });
+  write(path.join(docs, 'README.md'), `# Readme\n\n![](good.png)\n\n![](not%20here.png)\n\n![](not%20here.png)\n\n![](damaged.png)\n\n![](${closed})\n`);
+  write(path.join(docs, 'sub', 'page.md'), `# Page\n\n${DIAGRAM}\n\`\`\`mermaid\ngraph TD\n  A --> \n  %%{ ]\n\`\`\`\n`);
+  write(path.join(docs, 'good.png'), await png(101));
+  write(path.join(docs, 'damaged.png'), 'this is no image');
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+
+  await expect(dialog().locator('.export-progress__message')).toHaveText('The PDF was made, but 4 items are missing:');
+  await expect(warnings()).toHaveText([
+    'not here.png in README.md',
+    'damaged.png in README.md',
+    `${closed} in README.md`,
+    /^Diagram 2 in sub[\\/]page\.md$/,
+  ]);
+  expect(widthsInPdf()).toEqual([101]);
+  if (process.env.EVIDENCE) {
+    fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'warning.png') });
+  }
+
+  // The warning is gone after an export without problems
+  await dialog().getByRole('button', { name: 'Done' }).click();
+  write(path.join(docs, 'README.md'), '# Readme\n\n![](good.png)\n');
+  await exportFromMenu('Export to PDF');
+  await expectNothingMissing();
+});
+
+test('AC5: with many missing images the dialog names five and counts the others', async () => {
+  const names = [1, 2, 3, 4, 5, 6, 7].map((i) => `![](missing%20${i}.png)`);
+  write(path.join(docs, 'README.md'), `# Readme\n\n${names.join('\n\n')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  await expect(warnings()).toHaveText([
+    ...[1, 2, 3, 4, 5].map((i) => `missing ${i}.png in README.md`),
+    'and 2 more',
+  ]);
+});
+
+/** Answer every https request with this image after a delay, or never */
+async function serverAnswers(image: Buffer | null, delay = 0): Promise<void> {
+  await electronApp.evaluate(({ session }, [base64, ms]) => {
+    session.defaultSession.protocol.handle('https', () => new Promise((resolve) => {
+      (globalThis as unknown as { askedAt?: number }).askedAt = Date.now();
+      if (base64 !== null) setTimeout(() => resolve(new Response(Buffer.from(base64, 'base64'))), ms);
+    }));
+  }, [image?.toString('base64') ?? null, delay] as [string | null, number]);
+}
+
+test('AC7: no warning for an SVG without a size, a lazy or hidden image, one from a slow server, and a diagram', async () => {
+  await serverAnswers(await png(102), 2000);
+  write(path.join(docs, 'README.md'), [
+    '# Readme',
+    '![](my%20drawing.svg)',
+    '<img src="my image.png" loading="lazy">',
+    '<details><summary>More</summary><img src="folded.png"></details>',
+    '![](https://example.com/a%20b.png)',
+    DIAGRAM,
+  ].join('\n\n'));
+  write(path.join(docs, 'my drawing.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="20"/></svg>');
+  write(path.join(docs, 'my image.png'), await png(101));
+  write(path.join(docs, 'folded.png'), await png(103));
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(widthsInPdf()).toEqual([101, 102]);
+  await expectNothingMissing();
+});
+
+test('AC4: a server that does not answer holds up the export for ten seconds', async () => {
+  await serverAnswers(null);
+  write(path.join(docs, 'README.md'), '# Readme\n\n![](https://example.com/slow.png)\n');
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  const asked = await electronApp.evaluate(() => (globalThis as unknown as { askedAt: number }).askedAt);
+  expect(Date.now() - asked).toBeGreaterThan(9000);
+  expect(Date.now() - asked).toBeLessThan(20000);
+  await expect(warnings()).toHaveText(['https://example.com/slow.png in README.md']);
+});

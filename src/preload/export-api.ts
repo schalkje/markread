@@ -5,7 +5,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ExportOptions, FolderExportOptions, ExportSettings } from '../shared/types/export';
+import type { ExportOptions, FolderExportOptions, ExportSettings, ExportWarning } from '../shared/types/export';
 
 export interface ExportAPI {
   // PDF Export
@@ -16,7 +16,7 @@ export interface ExportAPI {
   }) => Promise<{
     success: boolean;
     cancelled?: boolean;
-    job?: { id: string; status: string; destination: string };
+    job?: { id: string; status: string; destination: string; warnings?: ExportWarning[] };
     error?: { code: string; message: string; retryable: boolean; details?: string };
   }>;
 
@@ -28,7 +28,7 @@ export interface ExportAPI {
   }) => Promise<{
     success: boolean;
     cancelled?: boolean;
-    job?: { id: string; status: string; destination: string; filesProcessed?: number };
+    job?: { id: string; status: string; destination: string; warnings?: ExportWarning[]; filesProcessed?: number };
     error?: { code: string; message: string; retryable: boolean; details?: string };
   }>;
 
@@ -40,7 +40,7 @@ export interface ExportAPI {
   }) => Promise<{
     success: boolean;
     cancelled?: boolean;
-    job?: { id: string; status: string; destination: string; filesProcessed?: number };
+    job?: { id: string; status: string; destination: string; warnings?: ExportWarning[]; filesProcessed?: number };
     error?: { code: string; message: string; retryable: boolean; details?: string };
   }>;
 
@@ -78,6 +78,7 @@ export interface ExportAPI {
     jobId: string;
     status: string;
     progress: { filesProcessed: number; totalFiles: number; percentComplete: number; currentFile?: string };
+    warnings?: ExportWarning[];
     error?: { code: string; message: string; retryable: boolean };
   }) => void) => () => void;
 }

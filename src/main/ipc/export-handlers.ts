@@ -208,6 +208,7 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
           id: job.id,
           status: job.status,
           destination: job.destination,
+          warnings: job.warnings,
         },
       };
     } catch (error: any) {
@@ -273,6 +274,7 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
           id: job.id,
           status: job.status,
           destination: job.destination,
+          warnings: job.warnings,
           filesProcessed: job.progress.filesProcessed,
         },
       };
@@ -360,6 +362,7 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
           id: job.id,
           status: job.status,
           destination: job.destination,
+          warnings: job.warnings,
           filesProcessed: job.progress.filesProcessed,
         },
       };

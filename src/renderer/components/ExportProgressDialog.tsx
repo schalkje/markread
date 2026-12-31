@@ -5,13 +5,18 @@
  */
 
 import React from 'react';
-import type { ExportProgress } from '../../shared/types/export';
+import type { ExportProgress, ExportWarning } from '../../shared/types/export';
 import './ExportProgressDialog.css';
+
+/** Number of missing items the dialog names; it only counts the others */
+const MAX_NAMED = 5;
 
 export interface ExportProgressDialogProps {
   visible: boolean;
   progress: ExportProgress;
   status: string;
+  /** Images and diagrams that are missing from the PDF (issue #33) */
+  warnings?: ExportWarning[];
   onCancel?: () => void;
   onClose: () => void;
   onOpenFile?: () => void;
@@ -23,6 +28,7 @@ export const ExportProgressDialog: React.FC<ExportProgressDialogProps> = ({
   visible,
   progress,
   status,
+  warnings = [],
   onCancel,
   onClose,
   onOpenFile,
@@ -33,6 +39,7 @@ export const ExportProgressDialog: React.FC<ExportProgressDialogProps> = ({
   const isComplete = status === 'completed';
   const isFailed = status === 'failed';
   const isCancelled = status === 'cancelled';
+  const isIncomplete = isComplete && warnings.length > 0;
   const isFinished = isComplete || isFailed || isCancelled;
 
   const getStatusMessage = (): string => {
@@ -48,7 +55,10 @@ export const ExportProgressDialog: React.FC<ExportProgressDialogProps> = ({
         }
         return `Exporting... (${progress.filesProcessed}/${progress.totalFiles})`;
       case 'completed':
-        return 'Export completed successfully!';
+        if (!isIncomplete) return 'Export completed successfully!';
+        return warnings.length === 1
+          ? 'The PDF was made, but 1 item is missing:'
+          : `The PDF was made, but ${warnings.length} items are missing:`;
       case 'failed':
         return 'Export failed.';
       case 'cancelled':
@@ -67,6 +77,13 @@ export const ExportProgressDialog: React.FC<ExportProgressDialogProps> = ({
   };
 
   const getStatusIcon = (): React.ReactNode => {
+    if (isIncomplete) {
+      return (
+        <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" className="progress-icon progress-icon--warning">
+          <path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575ZM8 5a.75.75 0 0 0-.75.75v2.5a.75.75 0 0 0 1.5 0v-2.5A.75.75 0 0 0 8 5Zm1 6a1 1 0 1 0-2 0 1 1 0 0 0 2 0Z" />
+        </svg>
+      );
+    }
     if (isComplete) {
       return (
         <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" className="progress-icon progress-icon--success">
@@ -102,6 +119,18 @@ export const ExportProgressDialog: React.FC<ExportProgressDialogProps> = ({
           <p className="export-progress__message">{getStatusMessage()}</p>
           {getDetailMessage() && (
             <p className="export-progress__detail">{getDetailMessage()}</p>
+          )}
+
+          {isIncomplete && (
+            <ul className="export-progress__warnings" role="alert">
+              {warnings.slice(0, MAX_NAMED).map((warning, index) => (
+                <li key={index}>
+                  <span className="export-progress__warning-name">{warning.name}</span>
+                  {warning.document && ` in ${warning.document}`}
+                </li>
+              ))}
+              {warnings.length > MAX_NAMED && <li>and {warnings.length - MAX_NAMED} more</li>}
+            </ul>
           )}
 
           {!isFinished && (

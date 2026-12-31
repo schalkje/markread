@@ -25,6 +25,7 @@ import type {
   ExportJob,
   FolderExportOptions,
   ExportError,
+  ExportWarning,
   MarkdownFile,
   PdfStylingOptions,
 } from '../../../shared/types/export';
@@ -34,6 +35,7 @@ import {
   createExportExclusionFilter,
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
+import { embedImages, FIND_MISSING_SCRIPT, toWarnings, type MissingItem } from './export-content';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 import { repositoryService } from '../git/repository-service';
@@ -282,11 +284,9 @@ export class FolderExportService extends EventEmitter {
           : await fs.readFile(file.path, 'utf-8');
         file.content = content;
         const rawHtml = this.md.render(content);
-        // Resolve image paths (skip for repository exports as images are remote),
+        // Embed images (those of a repository are remote and only reported as missing),
         // prefix header IDs for uniqueness, and transform links
-        let processedHtml = isRepositoryExport
-          ? rawHtml
-          : await this.resolveImagePaths(rawHtml, path.dirname(file.path));
+        let processedHtml = await embedImages(rawHtml, isRepositoryExport ? null : file.path);
         processedHtml = this.prefixHeaderIds(processedHtml, i);
         processedHtml = this.transformLinks(processedHtml, i, file, filePathMap);
         file.renderedHtml = processedHtml;
@@ -364,7 +364,7 @@ export class FolderExportService extends EventEmitter {
           nodeIntegration: false,
           contextIsolation: true,
           offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see resolveImagePaths)
+          webSecurity: true, // Images are inlined as base64 data: URIs (see embedImages)
         },
       });
 
@@ -377,6 +377,7 @@ export class FolderExportService extends EventEmitter {
 
       // Wait for content to render
       await this.waitForContentReady(pdfWindow);
+      job.warnings = await this.findMissing(pdfWindow, renderedFiles);
 
       job.progress.percentComplete = 80;
       job.progress.currentStage = 'Calculating page numbers...';
@@ -538,7 +539,7 @@ export class FolderExportService extends EventEmitter {
 
       // Render markdown server-side using the shared markdown-it instance
       const rawHtml = this.md.render(content);
-      let processedHtml = await this.resolveImagePaths(rawHtml, fileDir);
+      let processedHtml = await embedImages(rawHtml, filePath);
       processedHtml = this.prefixHeaderIds(processedHtml, 0);
       // No cross-file link transformation for single-file export; preserve
       // anchor links by prefixing them with the document anchor so they keep
@@ -603,7 +604,7 @@ export class FolderExportService extends EventEmitter {
           nodeIntegration: false,
           contextIsolation: true,
           offscreen: true,
-          webSecurity: true, // Images are inlined as base64 data: URIs (see resolveImagePaths)
+          webSecurity: true, // Images are inlined as base64 data: URIs (see embedImages)
         },
       });
 
@@ -614,6 +615,7 @@ export class FolderExportService extends EventEmitter {
       this.emitProgress(job);
 
       await this.waitForContentReady(pdfWindow);
+      job.warnings = await this.findMissing(pdfWindow, [file]);
 
       job.progress.percentComplete = 85;
       job.progress.currentStage = 'Generating PDF...';
@@ -2174,6 +2176,7 @@ export class FolderExportService extends EventEmitter {
       jobId: job.id,
       status: job.status,
       progress: { ...job.progress },
+      warnings: job.warnings,
       error: job.error,
     });
   }
@@ -2191,6 +2194,7 @@ export class FolderExportService extends EventEmitter {
         ? job.completedAt.getTime() - job.startedAt.getTime()
         : 0,
       filesProcessed: job.progress.filesProcessed,
+      warnings: job.warnings?.length,
       error: job.error ? { code: job.error.code, message: job.error.message } : undefined,
     });
   }
@@ -2242,71 +2246,10 @@ export class FolderExportService extends EventEmitter {
       .replace(/"/g, '&quot;');
   }
 
-  /**
-   * Inline local images referenced from the markdown into the HTML as
-   * base64 data: URIs. This avoids relying on `webSecurity: false` in the
-   * offscreen export window, since cross-origin file:// loads from a
-   * data:/file: temp document are otherwise blocked by Chromium.
-   */
-  private async resolveImagePaths(html: string, fileDir: string): Promise<string> {
-    const imgRegex = /(<img\s[^>]*src=["'])([^"']+)(["'][^>]*>)/gi;
-    const matches: { match: string; prefix: string; src: string; suffix: string; index: number }[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = imgRegex.exec(html)) !== null) {
-      matches.push({ match: m[0], prefix: m[1], src: m[2], suffix: m[3], index: m.index });
-    }
-    if (matches.length === 0) return html;
-
-    const replacements = await Promise.all(matches.map(async (entry) => {
-      const { src } = entry;
-      if (/^(https?:|data:)/i.test(src)) {
-        return { ...entry, replacement: entry.match };
-      }
-      let absolutePath: string;
-      if (/^file:/i.test(src)) {
-        try {
-          absolutePath = path.normalize(
-            decodeURIComponent(src.replace(/^file:\/\/\//i, '').replace(/^file:\/\//i, ''))
-          );
-        } catch {
-          return { ...entry, replacement: entry.match };
-        }
-      } else {
-        absolutePath = path.resolve(fileDir, src);
-      }
-      try {
-        const data = await fs.readFile(absolutePath);
-        const mime = this.mimeTypeFromExtension(path.extname(absolutePath));
-        const dataUri = `data:${mime};base64,${data.toString('base64')}`;
-        return { ...entry, replacement: `${entry.prefix}${dataUri}${entry.suffix}` };
-      } catch {
-        // Leave the original tag intact if the image can't be read; it will
-        // simply render as a broken image, matching previous behavior.
-        return { ...entry, replacement: entry.match };
-      }
-    }));
-
-    let out = html;
-    for (let i = replacements.length - 1; i >= 0; i--) {
-      const r = replacements[i];
-      out = out.slice(0, r.index) + r.replacement + out.slice(r.index + r.match.length);
-    }
-    return out;
-  }
-
-  private mimeTypeFromExtension(ext: string): string {
-    switch (ext.toLowerCase()) {
-      case '.png': return 'image/png';
-      case '.jpg':
-      case '.jpeg': return 'image/jpeg';
-      case '.gif': return 'image/gif';
-      case '.webp': return 'image/webp';
-      case '.svg': return 'image/svg+xml';
-      case '.bmp': return 'image/bmp';
-      case '.ico': return 'image/x-icon';
-      case '.avif': return 'image/avif';
-      default: return 'application/octet-stream';
-    }
+  /** Look for images and diagrams that do not show in the page the PDF is made from */
+  private async findMissing(window: BrowserWindow, files: MarkdownFile[]): Promise<ExportWarning[]> {
+    const missing: MissingItem[] = await window.webContents.executeJavaScript(FIND_MISSING_SCRIPT);
+    return toWarnings(missing, files.map((file) => file.relativePath));
   }
 
   /**
