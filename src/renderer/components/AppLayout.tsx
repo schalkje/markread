@@ -2196,7 +2196,10 @@ const AppLayout: React.FC = () => {
       const activeFolder = folders.find(f => f.id === activeFolderId);
       if (activeFolder && activeFolder.type !== 'repository') {
         handleFolderOpened(activeFolder.path).then((opened) => {
-          if (!opened) failedFolderRef.current = activeFolderId;
+          // When another folder is active by now, going back to this one tries it again
+          if (!opened && useFoldersStore.getState().activeFolderId === activeFolderId) {
+            failedFolderRef.current = activeFolderId;
+          }
         }).finally(() => {
           // Remove from initializing set after tab is created
           initializingFoldersRef.current.delete(activeFolderId);
@@ -2717,8 +2720,6 @@ const AppLayout: React.FC = () => {
    * @param forceContext - Force a specific context ('direct' or 'folder'), useful when opening from home page
    */
   const handleFileOpened = async (filePath: string, content: string, forceContext?: 'direct' | 'folder', fragment?: string | null) => {
-    setError(null);
-
     // T063: Create a tab for this file with deterministic ID based on context
     const { tabs, addTab, setActiveTab } = useTabsStore.getState();
     const fileName = filePath.split(/[/\\]/).pop() || 'Untitled';
@@ -2739,6 +2740,7 @@ const AppLayout: React.FC = () => {
       if (fragment) {
         useTabsStore.getState().setPendingFragment(existingTab.id, fragment);
       }
+      setError(null);
       showNewContent(existingTab, content);
       setActiveTab(existingTab.id);
       setShowHome(false); // Hide home page and show file viewer
@@ -2751,6 +2753,7 @@ const AppLayout: React.FC = () => {
       setToast({ message: limitMessage ?? 'Too many tabs are open.', type: 'error' });
       return;
     }
+    setError(null);
     setCurrentFile(filePath);
     contentCacheRef.current.set(filePath, content);
     setCurrentContent(content);
@@ -3223,6 +3226,8 @@ const AppLayout: React.FC = () => {
     initializingFoldersRef.current.add(folder.id);
     addFolder(folder);
     if (await handleFolderOpened(folder.path)) return;
+    // The user can open a document from the tree in the meantime, and then the folder stays
+    if (Array.from(useTabsStore.getState().tabs.values()).some((t) => t.folderId === folder.id)) return;
 
     const { folders, activeFolderId, removeFolder } = useFoldersStore.getState();
     if (activeFolderId === folder.id && (!previousFolderId || folders.some((f) => f.id === previousFolderId))) {
@@ -3295,14 +3300,19 @@ const AppLayout: React.FC = () => {
     const openTab = getFolderTabs().find((t) => !isOverview(t));
     if (openTab) {
       useFoldersStore.getState().setActiveFolder(folder.id);
+      const wasLoaded = contentCacheRef.current.has(openTab.filePath);
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
+      if (!wasLoaded) return; // Then the tab loads its file itself
       // Its file can have changed while another document was showing
       const { filePath } = openTab;
-      if (filePath.startsWith('diagram://')) return;
       const result = await window.electronAPI?.file?.read({ filePath });
       const shownTab = useTabsStore.getState().getActiveTab();
-      if (result?.success && result.content !== undefined && shownTab?.id === openTab.id && shownTab.filePath === filePath) {
+      if (shownTab?.id !== openTab.id || shownTab.filePath !== filePath) return;
+      if (result?.success && result.content !== undefined) {
         showNewContent(shownTab, result.content);
+      } else {
+        const fileName = filePath.split(/[/\\]/).pop();
+        setToast({ message: `Cannot read "${fileName}" again: ${result?.error ?? 'unknown error'}`, type: 'error' });
       }
       return;
     }
