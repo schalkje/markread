@@ -56,6 +56,25 @@ export const BehaviorPanel: React.FC = () => {
       </div>
 
       <div className="settings-section">
+        <h4 className="settings-section__title">Links</h4>
+
+        <label className="settings-checkbox">
+          <input
+            type="checkbox"
+            className="settings-checkbox__input"
+            checked={behavior.confirmExternalLinks}
+            onChange={(e) => updateBehavior({ confirmExternalLinks: e.target.checked })}
+          />
+          <div className="settings-checkbox__label">
+            Ask before opening external links
+            <span className="settings-checkbox__hint">
+              Show the address first when a link opens in your browser
+            </span>
+          </div>
+        </label>
+      </div>
+
+      <div className="settings-section">
         <h4 className="settings-section__title">Tab Behavior</h4>
 
         <label className="settings-checkbox">

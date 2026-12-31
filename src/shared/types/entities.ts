@@ -217,7 +217,7 @@ export interface BehaviorSettings {
   defaultTabBehavior: 'replace' | 'new';
   showFileTree: boolean;
   scrollBehavior: 'smooth' | 'instant';
-  externalLinksBehavior: 'browser' | 'ask' | 'copy';
+  confirmExternalLinks: boolean;     // Ask before a link opens in the browser (issue #36)
   folderExclusionPatterns: FolderExclusionPattern[]; // Folders to exclude when browsing
   defaultFilesToOpen: DefaultFileEntry[]; // Priority-ordered list of default files to open
 }
@@ -281,6 +281,9 @@ export interface AdvancedSettings {
   animationDuration: number;         // 0-500ms
   reducedMotion: boolean;
 }
+
+/** The warning that comes with default settings when the saved ones could not be read */
+export const SETTINGS_NOT_READ = 'Failed to load settings, using defaults';
 
 export interface Settings {
   version: string;                   // Semver

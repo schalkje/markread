@@ -52,6 +52,7 @@ import { About } from './help/About';
 import { SettingsWindow } from './settings/SettingsWindow';
 import { ErrorDialog } from './ErrorDialog'; // T022: Import ErrorDialog
 import { ConfirmDialog } from './common/ConfirmDialog'; // Confirmation for removing failed repos
+import { ExternalLinkPrompt } from './common/ExternalLinkPrompt'; // Issue #36
 import { ExportProgressDialog } from './ExportProgressDialog'; // T017: Import ExportProgressDialog
 import { generateDirectoryListingMarkdown } from '@shared/utils/directory-listing'; // Issue #23
 import { DiagramTabView } from './DiagramTabView'; // T039: Import DiagramTabView
@@ -79,6 +80,16 @@ import './AppLayout.css';
 
 // T016: Base layout component with sidebar/content/toolbar structure
 // T039: Integrated with Zustand tabs store
+/**
+ * The folder a new tab belongs to. A link in a diagram that has its own tab names the folder of
+ * its document, which can be closed by now: then the file is opened on its own (issue #36).
+ */
+function folderForNewTab(folderId?: string | null): string | undefined {
+  const { folders, activeFolderId } = useFoldersStore.getState();
+  if (folderId === undefined) return activeFolderId || undefined;
+  return folders.some((folder) => folder.id === folderId) ? folderId ?? undefined : undefined;
+}
+
 const AppLayout: React.FC = () => {
   const [showSidebar, setShowSidebar] = useState(true);
   const [currentFile, setCurrentFile] = useState<string | null>(null);
@@ -163,8 +174,10 @@ const AppLayout: React.FC = () => {
   // T009: Search bar visibility state
   const [isSearchBarVisible, setIsSearchBarVisible] = useState(false);
 
-  // T043: Diagram tab data (svgContent + mermaidCode for diagram tabs)
-  const diagramDataRef = useRef<Map<string, { svgContent: string; mermaidCode: string }>>(new Map());
+  // T043: Diagram tab data. The document and its folder are for the links in the diagram (issue #36).
+  const diagramDataRef = useRef<Map<string, {
+    svgContent: string; mermaidCode: string; documentPath?: string; folderId?: string | null;
+  }>>(new Map());
 
   // T055: Ref for the main content container (used by copy shortcuts)
   const mainContentRef = useRef<HTMLDivElement>(null);
@@ -1497,10 +1510,16 @@ const AppLayout: React.FC = () => {
       const diagramTabId = `diagram-${Date.now()}`;
 
       // Store diagram data
-      diagramDataRef.current.set(diagramTabId, { svgContent, mermaidCode });
+      const { addTab, tabs, activeTabId: sourceTabId } = useTabsStore.getState();
+      const source = sourceTabId ? tabs.get(sourceTabId) : undefined;
+      diagramDataRef.current.set(diagramTabId, {
+        svgContent,
+        mermaidCode,
+        documentPath: source?.filePath,
+        folderId: source?.folderId,
+      });
 
       // Create a new tab for the diagram
-      const { addTab } = useTabsStore.getState();
       addTab({
         id: diagramTabId,
         filePath: `diagram://${diagramTabId}`,
@@ -2327,11 +2346,32 @@ const AppLayout: React.FC = () => {
       }
     };
 
+    // Issue #36: the store refuses a new tab at the limit, and only the console would say so
+    const openInNewTab = async (filePath: string, folderId?: string | null, fragment: string | null = null) => {
+      const { openFileInNewTab, canAddTab } = useTabsStore.getState();
+      const tab = await openFileInNewTab(filePath, folderForNewTab(folderId), fragment);
+      if (!tab) setToast({ message: canAddTab().error ?? 'The link could not be opened.', type: 'error' });
+      return tab;
+    };
+
     const handleShowDirectoryListing = async (event: Event) => {
       const customEvent = event as CustomEvent;
-      const { directoryPath, content, virtualPath } = customEvent.detail;
+      const { directoryPath, content, virtualPath, newTab, folderId } = customEvent.detail;
 
       console.log('[DirectoryListing] Showing directory:', directoryPath);
+
+      // Issue #36: a link that asks for a new tab, or is in a diagram that has its own tab
+      if (newTab) {
+        contentCacheRef.current.set(virtualPath, content);
+        const tab = await openInNewTab(virtualPath, folderId);
+        if (tab) {
+          const title = `${directoryPath.split(/[/\\]/).pop() || 'Directory'}/`;
+          useTabsStore.setState((state) => ({
+            tabs: new Map(state.tabs).set(tab.id, { ...(state.tabs.get(tab.id) ?? tab), title }),
+          }));
+        }
+        return;
+      }
 
       // Mark as manually loaded
       contentLoadedManually.current = true;
@@ -2526,13 +2566,11 @@ const AppLayout: React.FC = () => {
     // Handle Ctrl+Click to open file in new tab
     // Issue #29: `fragment` (decoded `#heading`) travels with the navigation
     const handleOpenFileInNewTab = async (event: Event) => {
-      const customEvent = event as CustomEvent<{ filePath: string; fragment?: string | null }>;
-      const { filePath, fragment } = customEvent.detail;
-      const { openFileInNewTab } = useTabsStore.getState();
-      const { activeFolderId } = useFoldersStore.getState();
+      const customEvent = event as CustomEvent<{ filePath: string; fragment?: string | null; folderId?: string | null }>;
+      const { filePath, fragment, folderId } = customEvent.detail;
 
       console.log('[AppLayout] Opening file in new tab:', filePath, fragment ? `#${fragment}` : '');
-      await openFileInNewTab(filePath, activeFolderId || undefined, fragment ?? null);
+      await openInNewTab(filePath, folderId, fragment);
     };
 
     // Handle Shift+Click to open file in new window
@@ -4333,6 +4371,8 @@ const AppLayout: React.FC = () => {
             <DiagramTabView
               svgContent={diagramDataRef.current.get(activeTabId || '')?.svgContent || ''}
               mermaidCode={diagramDataRef.current.get(activeTabId || '')?.mermaidCode || ''}
+              documentPath={diagramDataRef.current.get(activeTabId || '')?.documentPath}
+              folderId={diagramDataRef.current.get(activeTabId || '')?.folderId}
             />
           ) : (
             <MarkdownViewer
@@ -4348,7 +4388,8 @@ const AppLayout: React.FC = () => {
               modificationTimestamp={viewerTabProps.modificationTimestamp}
               onRenderComplete={handleRenderComplete}
               onFileLink={handleLinkClick}
-              pendingFragment={viewerTabProps.pendingFragment}
+              // Only once the text is that of the file itself (issue #36)
+              pendingFragment={currentFile && contentCacheRef.current.has(currentFile) ? viewerTabProps.pendingFragment : null}
               onPendingFragmentApplied={handlePendingFragmentApplied}
               onScrollChange={(scrollTop, scrollLeft) => {
                 // Save scroll positions to BOTH tab state AND current history entry
@@ -4876,6 +4917,8 @@ const AppLayout: React.FC = () => {
           onClose={dismissExportError}
         />
       )}
+
+      <ExternalLinkPrompt />
 
       {/* Confirmation dialog for removing failed repository branch from recents */}
       {repoRemoveConfirm?.show && (

@@ -13,6 +13,7 @@ import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js';
 import mermaid from 'mermaid';
 import DOMPurify from 'isomorphic-dompurify';
+import mermaidPurify from 'dompurify'; // The copy that Mermaid uses, which is another one
 // @ts-expect-error - markdown-it-task-lists may not have types
 import taskLists from 'markdown-it-task-lists';
 // @ts-expect-error - markdown-it-footnote may not have types
@@ -23,6 +24,7 @@ import deflist from 'markdown-it-deflist';
 import container from 'markdown-it-container';
 // @ts-expect-error - highlightjs-copy may not have types
 import CopyButtonPlugin from 'highlightjs-copy';
+import { getWrittenAddresses } from '@shared/utils/diagram-links';
 import { headingIdsPlugin, type OutlineHeading } from '@shared/utils/outline';
 
 /**
@@ -269,6 +271,14 @@ function initializeMermaidTheme(theme: 'light' | 'dark' = 'light'): void {
   });
 }
 
+// Issue #36: `_blank` on a link in a diagram asks for a new tab, see follow-link.ts. Mermaid
+// cleans its drawing with DOMPurify, which would remove it.
+mermaidPurify.addHook('uponSanitizeAttribute', (node, data) => {
+  if (data.attrName === 'target' && data.attrValue === '_blank' && node instanceof SVGElement) {
+    data.forceKeepAttr = true;
+  }
+});
+
 // Initialize with light theme by default
 initializeMermaidTheme('light');
 
@@ -284,6 +294,15 @@ function cleanupMermaidInlineStyles(diagram: HTMLElement): void {
     if (element.style.fill) {
       element.style.removeProperty('fill');
     }
+  });
+}
+
+/** Issue #36: keep the address of a link as the author wrote it, for follow-link.ts */
+function keepWrittenAddresses(diagram: HTMLElement, code: string): void {
+  const written = getWrittenAddresses(code);
+  diagram.querySelectorAll('svg a').forEach((link) => {
+    const address = written.get(link.getAttribute('href') ?? link.getAttribute('xlink:href') ?? '');
+    if (address) link.setAttribute('data-written-href', address);
   });
 }
 
@@ -317,6 +336,7 @@ export async function renderMermaidDiagrams(container: HTMLElement): Promise<voi
 
       // Clean up inline !important styles that interfere with CSS
       cleanupMermaidInlineStyles(diagram);
+      keepWrittenAddresses(diagram, code);
 
       console.log(`[Mermaid] Diagram ${i + 1} rendered successfully`);
     } catch (err) {

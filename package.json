@@ -25,6 +25,7 @@
     "check": "npm run type-check && npm run lint"
   },
   "dependencies": {
+    "@braintree/sanitize-url": "^7.1.1",
     "@tanstack/react-virtual": "^3.0.0",
     "axios": "^1.13.2",
     "chokidar": "^5.0.0",

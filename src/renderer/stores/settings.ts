@@ -5,7 +5,7 @@
 
 import { create } from 'zustand';
 import type { Settings } from '@shared/types/entities';
-import { LogLevel } from '@shared/types/entities';
+import { LogLevel, SETTINGS_NOT_READ } from '@shared/types/entities';
 import { createDefaultExclusionPatterns } from '@shared/constants/folderExclusions';
 import { createDefaultFileEntries } from '@shared/constants/defaultFiles';
 
@@ -36,7 +36,7 @@ const createDefaultSettings = (): Settings => ({
     defaultTabBehavior: 'new',
     showFileTree: true,
     scrollBehavior: 'smooth',
-    externalLinksBehavior: 'browser',
+    confirmExternalLinks: true,
     folderExclusionPatterns: createDefaultExclusionPatterns(),
     defaultFilesToOpen: createDefaultFileEntries(),
   },
@@ -80,6 +80,7 @@ interface SettingsState {
   saveSettings: () => Promise<boolean>;
   updateAppearance: (updates: Partial<Settings['appearance']>) => void;
   updateBehavior: (updates: Partial<Settings['behavior']>) => void;
+  saveBehavior: (updates: Partial<Settings['behavior']>) => Promise<boolean>;
   updateSearch: (updates: Partial<Settings['search']>) => void;
   updatePerformance: (updates: Partial<Settings['performance']>) => void;
   updateAdvanced: (updates: Partial<Settings['advanced']>) => void;
@@ -139,6 +140,29 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       },
       isDirty: true,
     }));
+  },
+
+  // Issue #36: a choice made outside the settings window. Only this change is saved: the settings
+  // in memory can hold changes the reader did not save, or miss those of another window.
+  saveBehavior: async (updates) => {
+    set((state) => ({
+      settings: { ...state.settings, behavior: { ...state.settings.behavior, ...updates } },
+    }));
+    try {
+      const stored = await window.electronAPI.settings.load({});
+      // Then these are the defaults, and saving them would replace what the reader has
+      if (!stored.success || stored.warnings?.includes(SETTINGS_NOT_READ)) {
+        throw new Error(stored.error || SETTINGS_NOT_READ);
+      }
+      const result = await window.electronAPI.settings.save({
+        settings: { ...stored.settings, behavior: { ...stored.settings.behavior, ...updates } },
+      });
+      if (!result.success) throw new Error(result.error);
+      return true;
+    } catch (error) {
+      console.error('Error saving settings:', error);
+      return false;
+    }
   },
 
   updateBehavior: (updates) => {

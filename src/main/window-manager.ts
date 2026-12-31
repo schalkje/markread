@@ -65,6 +65,15 @@ export function createWindow(options?: WindowOptions): BrowserWindow {
     });
   });
 
+  // Issue #36: the window only ever shows the application. Links of a document go through
+  // follow-link.ts in the renderer; whatever gets past it is refused here.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => {
+    // Loading the page again is allowed
+    const withoutHash = (url: string) => url.split('#')[0];
+    if (withoutHash(event.url) !== withoutHash(win.webContents.getURL())) event.preventDefault();
+  });
+
   // Load renderer
   if (process.env.NODE_ENV === 'development') {
     win.loadURL('http://localhost:5173'); // electron-vite dev server
