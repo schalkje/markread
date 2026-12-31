@@ -36,6 +36,17 @@
   max-height: none;
 }
 
+/* An image in its own size; the copy for its links lies over it (issue #34) */
+.diagram-tab-view__content--image {
+  position: relative;
+  flex: none;
+}
+
+.diagram-tab-view__content--image img {
+  display: block;
+  max-width: none;
+}
+
 /* Mermaid edge labels - override default purple background */
 .diagram-tab-view__content .edgeLabel rect.background {
   fill: var(--color-bg-primary, #ffffff);

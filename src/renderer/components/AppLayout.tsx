@@ -176,7 +176,7 @@ const AppLayout: React.FC = () => {
 
   // T043: Diagram tab data. The document and its folder are for the links in the diagram (issue #36).
   const diagramDataRef = useRef<Map<string, {
-    svgContent: string; mermaidCode: string; documentPath?: string; folderId?: string | null;
+    svgContent: string; mermaidCode: string; imageSrc?: string; documentPath?: string; folderId?: string | null;
   }>>(new Map());
 
   // T055: Ref for the main content container (used by copy shortcuts)
@@ -1503,8 +1503,24 @@ const AppLayout: React.FC = () => {
   // T042-T043: Listen for diagram:open-tab events to open diagrams in dedicated tabs
   useEffect(() => {
     const handleOpenDiagramTab = (e: Event) => {
-      const { svgContent, mermaidCode, heading } = (e as CustomEvent).detail;
-      if (!svgContent) return;
+      const { svgContent = '', mermaidCode = '', heading, src: imageSrc, title, folderId } = (e as CustomEvent).detail;
+      if (!svgContent && !imageSrc) return;
+
+      const { canAddTab, setActiveTab } = useTabsStore.getState();
+      if (imageSrc) {
+        // Issue #34: an image that is open already is shown again
+        const opened = [...diagramDataRef.current].find(([id, data]) => data.imageSrc === imageSrc
+          && useTabsStore.getState().tabs.has(id));
+        if (opened) {
+          setActiveTab(opened[0]);
+          return;
+        }
+      }
+      const { allowed, error: limitMessage } = canAddTab();
+      if (!allowed) {
+        setToast({ message: limitMessage ?? 'Too many tabs are open.', type: 'error' });
+        return;
+      }
 
       // Generate a unique tab ID for this diagram
       const diagramTabId = `diagram-${Date.now()}`;
@@ -1512,18 +1528,21 @@ const AppLayout: React.FC = () => {
       // Store diagram data
       const { addTab, tabs, activeTabId: sourceTabId } = useTabsStore.getState();
       const source = sourceTabId ? tabs.get(sourceTabId) : undefined;
+      // From the tab of a diagram or an image, the document is that of the tab
+      const from = sourceTabId ? diagramDataRef.current.get(sourceTabId) : undefined;
       diagramDataRef.current.set(diagramTabId, {
         svgContent,
         mermaidCode,
-        documentPath: source?.filePath,
-        folderId: source?.folderId,
+        imageSrc,
+        documentPath: from ? from.documentPath : source?.filePath,
+        folderId: folderId ?? (from ? from.folderId : source?.folderId),
       });
 
       // Create a new tab for the diagram
       addTab({
         id: diagramTabId,
         filePath: `diagram://${diagramTabId}`,
-        title: heading || 'Diagram',
+        title: title || heading || 'Diagram',
         scrollPosition: 0,
         zoomLevel: 100,
         searchState: null,
@@ -1540,8 +1559,10 @@ const AppLayout: React.FC = () => {
     };
 
     window.addEventListener('diagram:open-tab', handleOpenDiagramTab);
+    window.addEventListener('image:open-tab', handleOpenDiagramTab);
     return () => {
       window.removeEventListener('diagram:open-tab', handleOpenDiagramTab);
+      window.removeEventListener('image:open-tab', handleOpenDiagramTab);
     };
   }, []);
 
@@ -4369,6 +4390,8 @@ const AppLayout: React.FC = () => {
             />
           ) : currentFile?.startsWith('diagram://') ? (
             <DiagramTabView
+              key={activeTabId} // Each tab has its own size and links
+              imageSrc={diagramDataRef.current.get(activeTabId || '')?.imageSrc}
               svgContent={diagramDataRef.current.get(activeTabId || '')?.svgContent || ''}
               mermaidCode={diagramDataRef.current.get(activeTabId || '')?.mermaidCode || ''}
               documentPath={diagramDataRef.current.get(activeTabId || '')?.documentPath}

@@ -4,13 +4,15 @@
  * Handles IPC communication for export operations between main and renderer
  */
 
-import { ipcMain, dialog, shell, BrowserWindow } from 'electron';
+import { ipcMain, dialog, net, shell, BrowserWindow } from 'electron';
 import * as fs from 'fs';
 import { z } from 'zod';
 import { getPdfExportService } from '../services/export/PdfExportService';
 import { getFolderExportService } from '../services/export/FolderExportService';
 import { getExportSettingsStore } from '../services/export/ExportSettingsStore';
 import { getExportLogger } from '../services/export/ExportLogger';
+import { readImage } from '../services/image-source';
+import { getImageName } from '../../shared/utils/images';
 import { SettingsManager } from '../services/storage/settings-manager';
 import type { ExportOptions, FolderExportOptions } from '../../shared/types/export';
 
@@ -503,6 +505,38 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
         success: false,
         error: error.message || 'Failed to save diagram',
       };
+    }
+  });
+
+  // Issue #34: the bytes of an image in a document, to copy or save it
+  const fetchUrl = (url: string) => net.fetch(url);
+  const ImageSchema = z.object({ src: z.string().min(1), pngDataBase64: z.string().optional() });
+
+  ipcMain.handle('image:read', async (_event, payload) => {
+    try {
+      const { bytes, type } = await readImage(ImageSchema.parse(payload).src, fetchUrl);
+      return { success: true, dataUrl: `data:${type};base64,${bytes.toString('base64')}` };
+    } catch (error: any) {
+      return { success: false, error: error.message || 'The image could not be read' };
+    }
+  });
+
+  ipcMain.handle('image:save', async (_event, payload) => {
+    try {
+      const { src, pngDataBase64 } = ImageSchema.parse(payload);
+      const { bytes, type } = await readImage(src, fetchUrl);
+      const defaultPath = getImageName(src, type);
+      const extension = defaultPath.split('.').pop() ?? '';
+      const filters = [{ name: `${extension.toUpperCase()} Image`, extensions: [extension] }];
+      if (pngDataBase64) filters.push({ name: 'PNG Image', extensions: ['png'] });
+
+      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, { title: 'Save Image', defaultPath, filters });
+      if (canceled || !filePath) return { success: false, cancelled: true };
+      const asPng = pngDataBase64 && filePath.toLowerCase().endsWith('.png');
+      fs.writeFileSync(filePath, asPng ? Buffer.from(pngDataBase64, 'base64') : bytes);
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message || 'The image could not be saved' };
     }
   });
 

@@ -23,7 +23,8 @@ import { useSettingsStore } from '../../stores/settings'; // Issue #25: scroll b
 import { useSearchStore } from '../../stores/search'; // T014: Import search store
 import { useDiagramHoverButtons } from '../DiagramHoverButtons'; // T032: Import diagram hover buttons
 import { toMdFileUrl } from '@shared/utils/link-paths'; // Issue #23: paths with spaces
-import { listenForLinks } from '../../services/follow-link'; // Issue #36
+import { listenForImages, markAsMissing } from '../../services/image-overlay';
+import { listenForLinks, type LinkSource } from '../../services/follow-link'; // Issue #36
 import '../DiagramHoverButtons.css'; // T031: Import diagram hover buttons styles
 import './MarkdownViewer.css';
 
@@ -32,6 +33,27 @@ import './MarkdownViewer.css';
  * swap is forced. Generous enough for large documents with diagrams.
  */
 const TRANSITION_SAFETY_TIMEOUT_MS = 4000;
+
+/** Tell what a button on a diagram or an image did */
+const showActionResult = (action: string, success: boolean, errorMsg?: string) => {
+  // Dispatch toast event for action results
+  if (success) {
+    const labels: Record<string, string> = {
+      'copy-png': 'Copied as PNG',
+      'copy-svg': 'Copied as SVG',
+      'copy-code': 'Code copied',
+      'download': 'Download started',
+      'save-image': 'Image saved',
+    };
+    window.dispatchEvent(new CustomEvent('diagram:action-complete', {
+      detail: { message: labels[action] || 'Action completed', type: 'success' },
+    }));
+  } else {
+    window.dispatchEvent(new CustomEvent('diagram:action-complete', {
+      detail: { message: errorMsg || 'Action failed', type: 'error' },
+    }));
+  }
+};
 
 export interface MarkdownViewerProps {
   /** Markdown content to render */
@@ -131,24 +153,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   // T032: Diagram hover buttons - attaches action buttons to rendered mermaid diagrams
   useDiagramHoverButtons({
     containerRef: viewerRef,
-    onActionComplete: (action, success, errorMsg) => {
-      // Dispatch toast event for action results
-      if (success) {
-        const labels: Record<string, string> = {
-          'copy-png': 'Copied as PNG',
-          'copy-svg': 'Copied as SVG',
-          'copy-code': 'Code copied',
-          'download': 'Download started',
-        };
-        window.dispatchEvent(new CustomEvent('diagram:action-complete', {
-          detail: { message: labels[action] || 'Action completed', type: 'success' },
-        }));
-      } else {
-        window.dispatchEvent(new CustomEvent('diagram:action-complete', {
-          detail: { message: errorMsg || 'Action failed', type: 'error' },
-        }));
-      }
-    },
+    onActionComplete: showActionResult,
   });
 
   // T014: Search store access for highlighting
@@ -422,12 +427,19 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       return heading?.replace(/^#+\s*/, '').trim() || name.replace(/\.(md|markdown)$/i, '') || 'Previous Page';
     };
 
-    return listenForLinks(container, {
+    const source: LinkSource = {
       documentPath: filePath,
       documentTitle,
       showHeading,
       openDocument: (path, fragment) => onFileLinkRef.current?.(path, fragment),
-    }, setHoveredLink);
+    };
+    const stopLinks = listenForLinks(container, source, setHoveredLink);
+    const stopImages = listenForImages(container, source, setHoveredLink,
+      (action, error) => showActionResult(action, !error, error));
+    return () => {
+      stopLinks();
+      stopImages();
+    };
   }, [filePath, activeBuffer, content]);
 
   // T047: Apply zoom with CSS transform and preserve scroll position
@@ -1373,6 +1385,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           imgElement.style.borderRadius = '4px';
           imgElement.style.minWidth = '200px';
           imgElement.style.minHeight = '32px';
+          markAsMissing(imgElement);
           imgElement.alt = `[External image failed to load: ${src}]`;
           imgElement.title = `Failed to load external image: ${src}`;
           // Replace with a data URL placeholder
@@ -1398,6 +1411,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           // Image file doesn't exist - show placeholder
           console.warn(`Image not found: ${src}`, result);
           const imgElement = img as HTMLImageElement;
+          markAsMissing(imgElement);
           imgElement.alt = `[Image not found: ${src}]`;
           imgElement.title = `Image file not found: ${src}`;
           imgElement.src = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMjAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2ZmZjNjZCIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBmb250LWZhbWlseT0ic3lzdGVtLXVpIiBmb250LXNpemU9IjEyIiBmaWxsPSIjODU2NDA0IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBkb21pbmFudC1iYXNlbGluZT0ibWlkZGxlIj5JbWFnZSBub3QgZm91bmQ8L3RleHQ+PC9zdmc+';
@@ -1406,7 +1420,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         // Don't let image errors block rendering
         console.error(`Failed to resolve image path: ${src}`, err);
         const imgElement = img as HTMLImageElement;
-        imgElement.alt = `[Image error: ${src}]`;
+        markAsMissing(imgElement);
+          imgElement.alt = `[Image error: ${src}]`;
         imgElement.title = `Failed to load image: ${err instanceof Error ? err.message : 'Unknown error'}`;
       }
     }

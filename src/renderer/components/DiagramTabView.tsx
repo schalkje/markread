@@ -6,13 +6,18 @@
  */
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { listenForLinks, openInNewTab } from '../services/follow-link';
+import { listenForLinks, openInNewTab, type LinkSource } from '../services/follow-link';
+import { pathOfMdFileUrl } from '@shared/utils/images';
+import { readSvgText } from '../services/image-actions';
+import { addLinkCopy, createLinkCopy } from '../services/svg-links';
 import { useTabsStore } from '../stores/tabs';
 import './DiagramTabView.css';
 
 export interface DiagramTabViewProps {
   svgContent: string;
   mermaidCode: string;
+  /** The address of an image, which takes the place of the diagram (issue #34) */
+  imageSrc?: string;
   /** The document the diagram comes from, for the links in it (issue #36) */
   documentPath?: string;
   /** The folder that document was opened from */
@@ -23,6 +28,7 @@ const ZOOM_STEP = 10;
 
 export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   svgContent,
+  imageSrc,
   documentPath,
   folderId,
 }) => {
@@ -34,6 +40,8 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   const [panStartOffset, setPanStartOffset] = useState({ x: 0, y: 0 });
   const hasFitOnMount = useRef(false);
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const [imageState, setImageState] = useState<'loading' | 'shown' | 'failed'>('loading');
 
   // Read zoom from the tab store (shared with header controls)
   const activeTabId = useTabsStore((state) => state.activeTabId);
@@ -46,19 +54,35 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   // Issue #36: links open in a new tab, so that the diagram stays open
   useEffect(() => {
     if (!contentRef.current) return;
-    return listenForLinks(contentRef.current, {
+    const container = contentRef.current;
+    const source: LinkSource = {
       documentPath,
       documentTitle: () => documentPath?.split(/[/\\]/).pop() ?? 'Previous Page',
       showHeading: (fragment) => documentPath && openInNewTab(documentPath, fragment, folderId),
       folderId,
-    }, setHoveredLink);
-  }, [documentPath, folderId]);
+    };
+    if (!imageSrc) return listenForLinks(container, source, setHoveredLink);
+
+    if (imageState !== 'shown' || !imageRef.current) return;
+    const { naturalWidth: width, naturalHeight: height } = imageRef.current;
+    let stop: (() => void) | undefined;
+    let stopped = false;
+    readSvgText(imageSrc).then((text) => {
+      const copy = text && !stopped ? createLinkCopy(text, { width, height }) : null;
+      if (!copy) return;
+      stop = addLinkCopy(container, copy, { ...source, linkBase: pathOfMdFileUrl(imageSrc) ?? undefined }, setHoveredLink);
+    }).catch((err) => console.error('The links of an image could not be read:', err));
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  }, [documentPath, folderId, imageSrc, imageState]);
 
   // Trim SVG to its actual content bounds (removes Mermaid's internal padding)
   useEffect(() => {
     if (!contentRef.current) return;
     const svgEl = contentRef.current.querySelector('svg');
-    if (!svgEl) return;
+    if (!svgEl || imageSrc) return;
 
     try {
       const bbox = svgEl.getBBox();
@@ -82,13 +106,22 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
         svgEl.style.removeProperty('max-width');
       }
     }
-  }, [svgContent]);
+  }, [svgContent, imageSrc]);
 
   // Calculate fit-screen zoom level
   const calculateFitZoom = useCallback(() => {
     if (!containerRef.current || !contentRef.current) return null;
 
     const container = containerRef.current.getBoundingClientRect();
+    const image = imageRef.current;
+    if (image) {
+      if (!image.naturalWidth || !image.naturalHeight) return null;
+      const fit = Math.min((container.width - 40) / image.naturalWidth, (container.height - 40) / image.naturalHeight);
+      // Larger than it is, only a drawing stays sharp
+      const isDrawing = /\.svg$/i.test(pathOfMdFileUrl(image.src) ?? '');
+      return Math.max(10, Math.min(isDrawing ? 2000 : 100, Math.round(fit * 100)));
+    }
+
     const svgEl = contentRef.current.querySelector('svg');
     if (!svgEl) return null;
 
@@ -118,14 +151,14 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
 
   // Fit on mount (default to fit-screen instead of 100%)
   useEffect(() => {
-    if (hasFitOnMount.current) return;
+    if (hasFitOnMount.current || (imageSrc && imageState !== 'shown')) return;
     // Small delay to allow SVG to render and get dimensions
     const timer = setTimeout(() => {
       applyFitZoom();
       hasFitOnMount.current = true;
     }, 50);
     return () => clearTimeout(timer);
-  }, [applyFitZoom]);
+  }, [applyFitZoom, imageSrc, imageState]);
 
   // Listen for zoom:fit events from the header
   useEffect(() => {
@@ -171,6 +204,11 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
     setIsPanning(false);
   }, []);
 
+  const position = {
+    transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom / 100})`,
+    transformOrigin: 'center center',
+  };
+
   return (
     <div className="diagram-tab-view" ref={containerRef}>
       {/* Diagram content with pan/zoom */}
@@ -182,15 +220,27 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
         onMouseLeave={handleMouseUp}
         onWheel={handleWheel}
       >
-        <div
-          className="diagram-tab-view__content"
-          ref={contentRef}
-          style={{
-            transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom / 100})`,
-            transformOrigin: 'center center',
-          }}
-          dangerouslySetInnerHTML={{ __html: svgContent }}
-        />
+        {imageSrc ? (
+          <div className="diagram-tab-view__content diagram-tab-view__content--image" ref={contentRef} style={position}>
+            {imageState === 'failed' ? <p>This image could not be shown.</p> : (
+              <img
+                ref={imageRef}
+                src={imageSrc}
+                alt=""
+                draggable={false}
+                onLoad={() => setImageState('shown')}
+                onError={() => setImageState('failed')}
+              />
+            )}
+          </div>
+        ) : (
+          <div
+            className="diagram-tab-view__content"
+            ref={contentRef}
+            style={position}
+            dangerouslySetInnerHTML={{ __html: svgContent }}
+          />
+        )}
       </div>
       {hoveredLink && (
         <div className="markdown-viewer__link-preview">

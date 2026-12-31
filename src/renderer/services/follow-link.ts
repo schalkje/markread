@@ -7,10 +7,12 @@
  */
 
 import { generateDirectoryListingMarkdown } from '@shared/utils/directory-listing';
+import { isSvgFile } from '@shared/utils/images';
 import { isSameFilePath } from '@shared/utils/link-fragments';
-import { decodeLinkPath } from '@shared/utils/link-paths';
+import { decodeLinkPath, toMdFileUrl } from '@shared/utils/link-paths';
 import { getLinkTarget } from '@shared/utils/link-target';
 import { useSettingsStore } from '../stores/settings';
+import { openImageInTab } from './image-actions';
 
 /** Asks before an external link opens; ExternalLinkPrompt listens. The detail is `{ url }`. */
 export const CONFIRM_EXTERNAL_LINK = 'external-link:confirm';
@@ -21,6 +23,8 @@ const DRAG_DISTANCE = 5;
 export interface LinkSource {
   /** The document the link is in; relative addresses start from its folder */
   documentPath?: string;
+  /** The file with the link when that is another one, such as an SVG: addresses start there */
+  linkBase?: string;
   /** Title for the "Back to" link of a folder listing */
   documentTitle: () => string;
   /** Show a heading of the document itself, or its top for null */
@@ -47,8 +51,9 @@ function findLink(target: EventTarget | null): { href: string; newTab: boolean }
   if (!element || !href) return null;
   // Class and state diagrams get `_blank` from Mermaid itself, so only a flowchart tells what the
   // author asked for
-  const inFlowchart = !!element.closest('svg[aria-roledescription^="flowchart"]');
-  return { href, newTab: inFlowchart && element.getAttribute('target') === '_blank' };
+  const isWritten = !!element.closest('svg[aria-roledescription^="flowchart"]')
+    || element.getRootNode() instanceof ShadowRoot; // An SVG image, see svg-links.ts
+  return { href, newTab: isWritten && element.getAttribute('target') === '_blank' };
 }
 
 /** Open an external link in the browser, after a question unless the reader turned that off */
@@ -102,7 +107,8 @@ export function openInNewTab(filePath: string, fragment: string | null, folderId
 }
 
 async function followLink(href: string, destination: Destination, source: LinkSource): Promise<void> {
-  const target = getLinkTarget(href, source.documentPath);
+  const basePath = source.linkBase ?? source.documentPath;
+  const target = getLinkTarget(href, basePath);
 
   if (target.kind === 'heading') return source.showHeading(target.fragment);
   if (target.kind === 'external') return openExternalLink(target.url);
@@ -110,12 +116,12 @@ async function followLink(href: string, destination: Destination, source: LinkSo
     console.warn('MarkRead does not open this kind of link:', href);
     return;
   }
-  if (!source.documentPath) return;
+  if (!basePath) return;
 
   // A slash at the end asks for the listing of the folder, also when it has a README
   const asFolder = target.path.endsWith('/') && target.path !== '/';
   const result = await window.electronAPI.file.resolvePath({
-    basePath: source.documentPath,
+    basePath,
     relativePath: asFolder ? target.path.slice(0, -1) : target.path,
   });
   if (!result?.success || !result.absolutePath) {
@@ -131,13 +137,16 @@ async function followLink(href: string, destination: Destination, source: LinkSo
     return showFolder(directoryPath, newTab || !source.openDocument, source);
   }
 
+  // An SVG is a drawing, not a text: it gets the view of a diagram, beside the document (issue #34)
+  if (isSvgFile(filePath)) return openImageInTab(toMdFileUrl(filePath), source.folderId);
+
   if (destination === 'new-window') {
     window.dispatchEvent(new CustomEvent('open-file-in-new-window', {
       detail: { filePath, fragment: target.fragment },
     }));
   } else if (newTab) {
     openInNewTab(filePath, target.fragment, source.folderId);
-  } else if (isSameFilePath(filePath, source.documentPath)) {
+  } else if (source.documentPath && isSameFilePath(filePath, source.documentPath)) {
     // Issue #29: a link to the page itself does not load it again
     source.showHeading(target.fragment);
   } else {
@@ -150,26 +159,30 @@ async function followLink(href: string, destination: Destination, source: LinkSo
  * Gives the function that stops it.
  */
 export function listenForLinks(
-  container: HTMLElement,
+  container: HTMLElement | ShadowRoot,
   source: LinkSource,
   onHover: (address: string | null) => void
 ): () => void {
   // Null when the press was not seen, for example because the page was drawn again after it
   let pressedAt: { x: number; y: number } | null = null;
 
-  const handleMouseOver = (e: MouseEvent) => {
+  const handleMouseOver = (event: Event) => {
+    const e = event as MouseEvent;
     const link = findLink(e.target);
     // The path as people read it: markdown-it percent-encodes addresses
     if (link) onHover(decodeLinkPath(link.href));
   };
-  const handleMouseOut = (e: MouseEvent) => {
+  const handleMouseOut = (event: Event) => {
+    const e = event as MouseEvent;
     if (findLink(e.target)) onHover(null);
   };
-  const handleMouseDown = (e: MouseEvent) => {
+  const handleMouseDown = (event: Event) => {
+    const e = event as MouseEvent;
     pressedAt = { x: e.clientX, y: e.clientY };
   };
   // The middle button gives `auxclick`, and so does the right one
-  const handleClick = (e: MouseEvent) => {
+  const handleClick = (event: Event) => {
+    const e = event as MouseEvent;
     const link = findLink(e.target);
     if (!link || e.button > 1) return;
     e.preventDefault();

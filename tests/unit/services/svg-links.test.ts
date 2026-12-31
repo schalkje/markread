@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { createLinkCopy } from '../../../src/renderer/services/svg-links';
+
+const size = { width: 300, height: 150 };
+const svg = (content: string, attributes = 'viewBox="0 0 10 10"') =>
+  `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ${attributes}>${content}</svg>`;
+const copyOf = (content: string, attributes?: string) => createLinkCopy(svg(content, attributes), size)?.outerHTML ?? null;
+const LINK = '<a href="a.md"><rect width="5" height="5"/></a>';
+
+describe('createLinkCopy', () => {
+  it('keeps shapes and both kinds of link', () => {
+    const copy = createLinkCopy(svg(`<g transform="scale(2)">${LINK}</g><a xlink:href="b.md#c" target="_blank"><text x="1">B</text></a>`), size)!;
+    const links = [...copy.querySelectorAll('a')];
+    expect(links.map((a) => a.getAttribute('href') ?? a.getAttribute('xlink:href'))).toEqual(['a.md', 'b.md#c']);
+    expect(links[1].getAttribute('target')).toBe('_blank');
+    expect(copy.querySelector('g')?.getAttribute('transform')).toBe('scale(2)');
+  });
+
+  it('makes no copy without links, of something else, or of a very large file', () => {
+    expect(copyOf('<rect width="5" height="5"/>')).toBeNull();
+    expect(createLinkCopy('<html><a href="a.md">x</a></html>', size)).toBeNull();
+    expect(createLinkCopy('\u0089PNG', size)).toBeNull();
+    expect(createLinkCopy(`${svg(LINK)}<`, size)).toBeNull();
+    expect(copyOf(`${LINK}<!--${'x'.repeat(5 * 1024 * 1024)}-->`)).toBeNull();
+  });
+
+  it('has the coordinates of the image', () => {
+    expect(createLinkCopy(svg(LINK, 'width="300"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
+    const copy = createLinkCopy(svg(LINK, 'viewBox="1 2 3 4" width="9" style="position: fixed" class="x"'), size)!;
+    expect(copy.getAttribute('viewBox')).toBe('1 2 3 4');
+    expect(copy.getAttribute('style')).not.toContain('fixed');
+    expect(copy.hasAttribute('width') || copy.hasAttribute('class')).toBe(false);
+  });
+
+  it('puts a shape in the place of a picture', () => {
+    const copy = createLinkCopy(svg('<a href="a.md"><image href="https://x.test/p.png" x="1" y="2" width="3" height="4"/></a>'), size)!;
+    expect(copy.querySelector('image')).toBeNull();
+    expect(copy.querySelector('a rect')?.getAttribute('width')).toBe('3');
+    expect(copy.outerHTML).not.toContain('x.test');
+  });
+
+  it.each([
+    ['a script', '<script>alert(1)</script>', 'alert'],
+    ['a handler', '<rect onclick="alert(1)" onload="alert(1)" width="1"/>', 'alert'],
+    ['HTML', '<foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://x.test"/></foreignObject>', 'x.test'],
+    ['an animation that changes a link', '<a href="b.md"><animate attributeName="href" to="javascript:alert(1)"/><set attributeName="href" to="x.test"/></a>', 'alert'],
+    ['a shape from outside', '<use href="https://x.test/a.svg#b"/><use xlink:href="//x.test/a.svg#b"/>', 'x.test'],
+    ['a picture', '<image href="https://x.test/a.png"/><feImage href="https://x.test/a.png"/>', 'x.test'],
+    ['a paint from outside', '<rect width="1" fill="url(https://x.test/a.svg#b)" filter="url(https://x.test/a.svg#b)"/>', 'x.test'],
+    ['a style that loads', '<style>rect { background: url(https://x.test/a) }</style>', 'x.test'],
+    ['an import', '<style>@import "https://x.test/a.css";</style>', 'x.test'],
+    ['an image set', '<style>rect { background: image-set("https://x.test/a" 1x) }</style>', 'x.test'],
+    ['an escape', '<style>rect { background: \\75rl(https://x.test/a) }</style>', 'x.test'],
+    ['a style on a shape', '<rect width="1" style="background: URL (https://x.test/a)"/>', 'x.test'],
+    ['a stylesheet', '<link xmlns="http://www.w3.org/1999/xhtml" rel="stylesheet" href="https://x.test/a.css"/>', 'x.test'],
+    ['a script address', '<a href="javascript:alert(1)"><rect width="1"/></a><a xlink:href=" java&#10;script:alert(1)"><rect width="1"/></a>', 'alert'],
+  ])('leaves out %s', (_name, content, trace) => {
+    const copy = copyOf(content + LINK);
+    expect(copy).toContain('a.md');
+    expect(copy).not.toContain(trace);
+  });
+
+  it('keeps a style that only draws, and a shape from the file itself', () => {
+    const copy = copyOf(`<style>text { font-size: 9px }</style><defs><rect id="r" width="1"/></defs><a href="a.md"><use href="#r"/></a>`);
+    expect(copy).toContain('font-size: 9px');
+    expect(copy).toContain('href="#r"');
+  });
+});
