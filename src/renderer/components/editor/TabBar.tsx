@@ -141,6 +141,9 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
   const handleContextMenuRevealInSidebar = (tabId: string) => {
     const tab = tabs.find(t => t.id === tabId);
     if (tab && tab.filePath) {
+      // The sidebar shows the folder of the active tab, so activate the tab first (issue #37)
+      handleTabClick(tabId);
+
       // Dispatch event to reveal file in sidebar
       window.dispatchEvent(new CustomEvent('reveal-in-sidebar', {
         detail: { filePath: tab.filePath, folderId: tab.folderId }

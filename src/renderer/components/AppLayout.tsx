@@ -15,7 +15,7 @@ import { useRecentsFavorites } from '../hooks/useRecentsFavorites';
 import { ItemType } from '@shared/types/recents-favorites';
 import { MarkdownViewer } from './markdown/MarkdownViewer';
 import { Home } from './Home';
-import { FileTree } from './sidebar/FileTree';
+import { FileTree, type RevealRequest } from './sidebar/FileTree';
 import { HistoryPanel } from './sidebar/HistoryPanel';
 import { FolderSwitcher } from './sidebar/FolderSwitcher';
 import { TabBar } from './editor/TabBar';
@@ -89,7 +89,11 @@ const AppLayout: React.FC = () => {
   const { folders, activeFolderId } = useFoldersStore();
   const folderExclusionPatterns = useSettingsStore((state) => state.settings.behavior.folderExclusionPatterns);
   const { addRecent, removeRecent, removeFavorite } = useRecentsFavorites();
-  const [revealFilePath, setRevealFilePath] = useState<string | null>(null); // File to reveal in sidebar
+  const [revealRequest, setRevealRequest] = useState<RevealRequest | null>(null); // File to reveal in sidebar
+  const revealRequestIdRef = useRef(0);
+  const handleRevealHandled = useCallback((requestId: number) => {
+    setRevealRequest((current) => (current?.id === requestId ? null : current));
+  }, []);
 
   // Sidebar view state: 'files', 'history', or 'search'
   const [sidebarView, setSidebarView] = useState<'files' | 'history' | 'search'>('files');
@@ -2527,25 +2531,28 @@ const AppLayout: React.FC = () => {
 
     // Handle reveal in sidebar
     const handleRevealInSidebar = (event: Event) => {
-      const customEvent = event as CustomEvent<{ filePath: string; folderId?: string }>;
+      const customEvent = event as CustomEvent<{ filePath: string; folderId?: string | null }>;
       const { filePath, folderId } = customEvent.detail;
 
       console.log('[AppLayout] Revealing file in sidebar:', filePath, folderId);
 
-      // Switch to the folder if needed
-      if (folderId && folderId !== activeFolderId) {
-        const { setActiveFolder } = useFoldersStore.getState();
+      // A file opened directly has no folder, so there is no tree to reveal it in
+      if (!folderId) return;
+
+      // Read the active folder from the store: this handler is registered once, so the
+      // value from its own render can be outdated (issue #37)
+      const { activeFolderId: currentFolderId, setActiveFolder } = useFoldersStore.getState();
+      if (folderId !== currentFolderId) {
         setActiveFolder(folderId);
       }
 
-      // Show files view if not already
+      // Make sure the file tree is visible
+      setShowSidebar(true);
       setSidebarView('files');
 
-      // Trigger reveal
-      setRevealFilePath(filePath);
-
-      // Clear reveal path after a short delay to allow it to be triggered again
-      setTimeout(() => setRevealFilePath(null), 500);
+      // The tree clears the request once it has handled it
+      revealRequestIdRef.current += 1;
+      setRevealRequest({ id: revealRequestIdRef.current, folderId, filePath });
     };
 
     // Handle view folder directory from file tree context menu
@@ -3584,7 +3591,8 @@ const AppLayout: React.FC = () => {
                 return (
                   <FileTree
                     folderId={activeFolderId}
-                    revealFilePath={revealFilePath}
+                    revealRequest={revealRequest}
+                    onRevealHandled={handleRevealHandled}
                     onFileSelect={async (filePath) => {
                       try {
                         // Single click: Navigate within current tab, add to history
