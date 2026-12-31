@@ -18,6 +18,22 @@ describe('getWrittenAddresses', () => {
     expect(entries(code)).toContainEqual([cleaned, written]);
   });
 
+  it.each([
+    'click A "C%23.md"',
+    'click A "C%23.md" "C#.md" _blank',
+    'A["C#.md"] --> B\n  click A "C%23.md"',
+    'A["C#.md"] --> B; click A "C%23.md"',
+    'click A href "C%23.md" "C#.md"',
+    'click a,b call show("C#.md") href "C%23.md"',
+    'link A "C%23.md" "C#.md"',
+    'link Alice: C#.md @ C%23.md',
+    'links Alice: {"C#.md": "C%23.md", "Other": "other.md"}',
+    'Person(a, "C#.md", $link="C%23.md")',
+    '%% click A "C#.md"\nclick A "C%23.md"',
+  ])('takes only the address, not a label or tooltip: %s', (code) => {
+    expect(entries(code)).toEqual([['C#.md', 'C%23.md']]);
+  });
+
   it('leaves out what Mermaid does not change', () => {
     expect(entries('A["Label"] --> B\nclick A "docs/a.md#b" "Tip" _blank')).toEqual([]);
   });
