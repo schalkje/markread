@@ -53,6 +53,8 @@ Example:
   with `Ctrl` or the middle button also in a new tab.
 - An external link (`http` or `https`) opens in your browser. MarkRead first shows the address and asks. Choose
   "Don't ask again" to skip the question; **Settings > Behavior > Ask before opening external links** turns it on again.
+- `//host/page` is a web address too, as in a browser. In a document on a computer in the network, `//` followed by
+  the name of that same computer is a file there.
 - Links with another scheme, such as `mailto:`, are not opened.
 - Links in Mermaid diagrams (`click A "docs/setup.md#install"`) follow the same rules. In a flowchart `_blank` opens a
   new tab. When the diagram is in its own tab, its links open in a new tab, so that the diagram stays open.

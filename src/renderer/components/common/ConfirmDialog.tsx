@@ -32,6 +32,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   children,
 }) => {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const openedAt = useRef(Date.now());
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
 
@@ -49,6 +50,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, []);
+
+  // The second click of a double click on what opened the dialog is not an answer
+  const ignoreDoubleClick = (e: React.MouseEvent) => {
+    if (e.detail > 1 && Date.now() - openedAt.current < 500) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
 
   const getIcon = () => {
     switch (variant) {
@@ -108,7 +117,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   };
 
   return (
-    <div className="confirm-dialog-overlay" onClick={onCancel}>
+    <div className="confirm-dialog-overlay" onClick={onCancel} onClickCapture={ignoreDoubleClick}>
       <div
         className={`confirm-dialog confirm-dialog--${variant}`}
         role="alertdialog"

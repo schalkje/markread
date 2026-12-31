@@ -98,7 +98,7 @@ export function openInNewTab(filePath: string, fragment: string | null, folderId
 }
 
 async function followLink(href: string, destination: Destination, source: LinkSource): Promise<void> {
-  const target = getLinkTarget(href);
+  const target = getLinkTarget(href, source.documentPath);
 
   if (target.kind === 'heading') return source.showHeading(target.fragment);
   if (target.kind === 'external') return openExternalLink(target.url);

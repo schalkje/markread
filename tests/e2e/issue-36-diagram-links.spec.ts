@@ -255,6 +255,36 @@ test('AC4, AC5: a heading and an external link work in the separate tab of a dia
   await expect(link('Folder')).toBeVisible();
 });
 
+test('AC4: a diagram whose folder is closed opens documents on their own', async () => {
+  await openFolder();
+  await openDiagramInTab();
+  await expect(tabs()).toHaveCount(2);
+  await tabs().first().hover();
+  await tabs().first().getByTestId('tab-close').click();
+  await expect(tabs()).toHaveCount(1);
+  await tabs().first().click(); // Home stays on the screen until then (#40)
+  await page.locator('.diagram-tab-view svg a').filter({ hasText: 'Stage' }).click();
+  await expect(viewer().locator('h1')).toHaveText('Lifecycle');
+  // The sidebar lists it with the other files that have no folder
+  await expect(page.getByRole('heading', { name: 'Open Files (2)' })).toBeVisible();
+});
+
+test('AC5: a double click on an external link leaves the question on the screen', async () => {
+  await openFolder();
+  // With the time a person takes, so that the question is there at the second click
+  await viewer().getByRole('link', { name: 'Text link' }).hover();
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(question()).toBeVisible();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await settle();
+  expect(await question().count()).toBe(1);
+  await page.mouse.click(5, 400); // Beside the dialog
+  await expect(question()).toHaveCount(0);
+  expect(await openedInBrowser()).toEqual([]);
+});
+
 test('AC5: an external link opens in the browser after a question', async () => {
   await openFolder();
   await node('Web').click();
@@ -299,7 +329,7 @@ test('AC6: "Don\'t ask again" holds after a restart, until the setting is turned
   const setting = page.getByLabel('Ask before opening external links');
   await expect(setting).not.toBeChecked();
   await setting.check();
-  await page.getByRole('button', { name: /^Save/ }).click();
+  await page.getByTestId('settings-window').getByRole('button', { name: 'Save' }).click();
   await page.keyboard.press('Escape');
   await node('Web').click();
   await expect(question()).toBeVisible();

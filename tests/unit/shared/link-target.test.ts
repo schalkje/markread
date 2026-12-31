@@ -14,7 +14,6 @@ describe('getLinkTarget', () => {
     ['docs/', { kind: 'file', path: 'docs/', fragment: null }],
     ['C:/docs/a.md', { kind: 'file', path: 'C:/docs/a.md', fragment: null }],
     ['a:b.md', { kind: 'file', path: 'a:b.md', fragment: null }],
-    ['//host/share/a.md', { kind: 'file', path: '//host/share/a.md', fragment: null }],
     ['docs/a.md?x=http://example.com', { kind: 'file', path: 'docs/a.md?x=http://example.com', fragment: null }],
   ])('%s stays in the application', (href, expected) => {
     expect(getLinkTarget(href)).toEqual(expected);
@@ -33,6 +32,27 @@ describe('getLinkTarget', () => {
   });
 
   it.each([
+    ['//example.com/a.md#b', 'https://example.com/a.md#b'],
+    ['\\\\example.com\\a.md', 'https://example.com/a.md'],
+    ['//example.com/a%23b%20c', 'https://example.com/a%23b%20c'],
+    ['/\\example.com/a.md', 'https://example.com/a.md'],
+    ['%2F%2Fexample.com/a.md', 'https://example.com/a.md'],
+    ['%5C%5Cexample.com/a.md', 'https://example.com/a.md'],
+  ])('%s is a web address', (href, url) => {
+    expect(getLinkTarget(href)).toEqual({ kind: 'external', url });
+    expect(getLinkTarget(href, 'C:\\docs\\a.md')).toEqual({ kind: 'external', url });
+    expect(getLinkTarget(href, '\\\\nas\\docs\\a.md')).toEqual({ kind: 'external', url });
+  });
+
+  it('is a file on the computer the document is on', () => {
+    expect(getLinkTarget('//NAS/share/a.md#b', '\\\\nas\\docs\\a.md'))
+      .toEqual({ kind: 'file', path: '//NAS/share/a.md', fragment: 'b' });
+    expect(getLinkTarget('other.md', '\\\\nas\\docs\\a.md'))
+      .toEqual({ kind: 'file', path: 'other.md', fragment: null });
+  });
+
+  it.each([
+    '//?/UNC/example.com/a.md', '//./pipe/a',
     'javascript:alert(1)', ' JavaScript:alert(1)', 'file:///C:/a.md', 'mdfile:///C:/a.md', 'mailto:a@example.com',
     'ms-settings:about', 'data:text/html,x', 'about:blank', 'https://',
   ])('%s is not opened', (href) => {

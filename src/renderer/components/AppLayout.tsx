@@ -80,6 +80,16 @@ import './AppLayout.css';
 
 // T016: Base layout component with sidebar/content/toolbar structure
 // T039: Integrated with Zustand tabs store
+/**
+ * The folder a new tab belongs to. A link in a diagram that has its own tab names the folder of
+ * its document, which can be closed by now: then the file is opened on its own (issue #36).
+ */
+function folderForNewTab(folderId?: string | null): string | undefined {
+  const { folders, activeFolderId } = useFoldersStore.getState();
+  if (folderId === undefined) return activeFolderId || undefined;
+  return folders.some((folder) => folder.id === folderId) ? folderId ?? undefined : undefined;
+}
+
 const AppLayout: React.FC = () => {
   const [showSidebar, setShowSidebar] = useState(true);
   const [currentFile, setCurrentFile] = useState<string | null>(null);
@@ -2345,8 +2355,7 @@ const AppLayout: React.FC = () => {
       // Issue #36: a link that asks for a new tab, or is in a diagram that has its own tab
       if (newTab) {
         contentCacheRef.current.set(virtualPath, content);
-        const targetFolderId = folderId === undefined ? useFoldersStore.getState().activeFolderId : folderId;
-        const tab = await useTabsStore.getState().openFileInNewTab(virtualPath, targetFolderId || undefined, null);
+        const tab = await useTabsStore.getState().openFileInNewTab(virtualPath, folderForNewTab(folderId), null);
         if (tab) {
           const title = `${directoryPath.split(/[/\\]/).pop() || 'Directory'}/`;
           useTabsStore.setState((state) => ({
@@ -2552,12 +2561,9 @@ const AppLayout: React.FC = () => {
       const customEvent = event as CustomEvent<{ filePath: string; fragment?: string | null; folderId?: string | null }>;
       const { filePath, fragment, folderId } = customEvent.detail;
       const { openFileInNewTab } = useTabsStore.getState();
-      const { activeFolderId } = useFoldersStore.getState();
 
       console.log('[AppLayout] Opening file in new tab:', filePath, fragment ? `#${fragment}` : '');
-      // A diagram in its own tab names the folder of its document (issue #36)
-      const targetFolderId = folderId === undefined ? activeFolderId : folderId;
-      await openFileInNewTab(filePath, targetFolderId || undefined, fragment ?? null);
+      await openFileInNewTab(filePath, folderForNewTab(folderId), fragment ?? null);
     };
 
     // Handle Shift+Click to open file in new window
