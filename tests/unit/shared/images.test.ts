@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  getImageName, getImageType, hasRoomForButtons, isSvgFile, pathOfMdFileUrl,
+  detectImageType, getImageName, getImageType, hasRoomForButtons, isSvgFile, pathOfMdFileUrl,
 } from '../../../src/shared/utils/images';
 import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
 
@@ -12,6 +12,14 @@ describe('images', () => {
     for (const name of ['a.md', 'svg', 'a.svg.md', 'a.constructor', '']) expect(getImageType(name)).toBeUndefined();
     expect(isSvgFile('A.SVG')).toBe(true);
     expect(isSvgFile('svg')).toBe(false);
+  });
+
+  it.each([
+    ['89504e470d0a1a0a', 'image/png'], ['ffd8ffe0', 'image/jpeg'], ['474946383961', 'image/gif'],
+    ['524946460000000057454250', 'image/webp'], ['0000001c6674797061766966', 'image/avif'], ['424d00', 'image/bmp'],
+    ['00000100', 'image/x-icon'], ['3c68746d6c3e', undefined], ['', undefined],
+  ])('knows an image by its first bytes %s', (hex, type) => {
+    expect(detectImageType(Buffer.from(hex, 'hex'))).toBe(type);
   });
 
   it('has buttons from 100 by 60', () => {

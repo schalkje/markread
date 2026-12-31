@@ -44,14 +44,15 @@ export function pathOfMdFileUrl(src: string): string | null {
 
 /** The type of an image by its first bytes, for one whose name or server does not tell */
 export function detectImageType(bytes: Uint8Array): string | undefined {
-  const start = String.fromCharCode(...bytes.subarray(0, 1024));
-  if (start.startsWith('\x89PNG\r\n')) return 'image/png';
-  if (start.startsWith('\xff\xd8\xff')) return 'image/jpeg';
-  if (/^GIF8[79]a/.test(start)) return 'image/gif';
-  if (/^RIFF[^]{4}WEBP/.test(start)) return 'image/webp';
-  if (/^[^]{4}ftypavi[fs]/.test(start)) return 'image/avif';
-  if (/^BM[^]{4}\0\0\0\0/.test(start)) return 'image/bmp';
-  if (/^\0\0\x01\0[^]\0?/.test(start)) return 'image/x-icon';
+  const text = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+  const startsWith = (...values: number[]) => values.every((value, i) => bytes[i] === value);
+  if (startsWith(0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (startsWith(0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (/^GIF8[79]a$/.test(text(0, 6))) return 'image/gif';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'image/webp';
+  if (/^ftypavi[fs]$/.test(text(4, 12))) return 'image/avif';
+  if (text(0, 2) === 'BM') return 'image/bmp';
+  if (startsWith(0, 0, 1, 0)) return 'image/x-icon';
   return undefined;
 }
 
