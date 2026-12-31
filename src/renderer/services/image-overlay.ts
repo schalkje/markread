@@ -116,7 +116,9 @@ export function listenForImages(
       if (!text || current !== entry) return;
       const copy = createLinkCopy(text, { width: image.naturalWidth, height: image.naturalHeight });
       if (copy) {
-        removeLinks = addLinkCopy(overlay, copy, { ...source, linkBase: pathOfMdFileUrl(src) ?? undefined }, onHover);
+        removeLinks = addLinkCopy(
+          overlay, copy, { ...source, linkBase: pathOfMdFileUrl(src) ?? undefined }, onHover, image
+        );
         overlay.classList.add('image-overlay--links'); // The bar goes beside the image, not over its links
       }
     }).catch((err) => console.error('The links of an image could not be read:', err));

@@ -500,6 +500,53 @@ test('AC1: links around a shape from elsewhere in the file, and around all of a 
   await expect(preview()).toHaveCount(0);
 });
 
+// What a click hits in the image is what it hits when a browser opens the SVG by itself
+const LINK_CASES: Record<string, string> = {
+  'an outline over another link': '<a href="a.md"><rect x="110" y="15" width="160" height="60"/></a><a href="b.md"><path d="M10 10 H500 V180" fill="none" stroke="black" stroke-width="4"/></a>',
+  'a shape on top of a link': '<a href="a.md"><rect width="400" height="180"/></a><rect x="100" y="50" width="100" height="80" fill="red"/><rect x="250" y="50" width="100" height="80" fill="none" stroke="red"/>',
+  'a note for other programs': '<a href="a.md"><rect width="100" height="50"/></a><switch><foreignObject width="1" height="1"/><a href="help.md"><rect y="100" width="600" height="100"/></a></switch>',
+  'a turned group': '<g transform="rotate(45)" transform-origin="300 100"><a href="a.md"><rect x="200" y="90" width="200" height="20"/></a></g>',
+  'a style for printing': '<style media="print">a { display: none }</style><a href="a.md"><rect width="300" height="100"/></a>',
+  'spaces, a curve and a font of the root': '<style>:root { font: 40px sans-serif }</style><path id="p" d="M20 150 H500" fill="none"/><a href="a.md"><text xml:space="preserve" x="10" y="50">        Guide</text></a><a href="b.md"><text><textPath href="#p">Along the line</textPath></text></a>',
+  'a mask and a clip': '<a href="a.md"><mask id="m"><rect width="600" height="200" fill="white"/></mask><rect width="50" height="50" mask="url(#m)"/></a><clipPath id="c"><rect x="300" width="50" height="200"/></clipPath><a href="b.md"><rect x="200" width="300" height="200" clip-path="url(#c)"/></a>',
+  'shapes used from the file': '<defs><rect id="r" width="100" height="80"/></defs><a href="a.md"><use href="#r" x="50" y="20"/></a><use href="#r" x="100" y="60"/>',
+  'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
+};
+test('AC1: a link is where a browser has it', async () => {
+  const names = Object.keys(LINK_CASES);
+  const source = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">${LINK_CASES[name]}</svg>`;
+  names.forEach((name, i) => write(path.join(docs, 'images', `case-${i}.svg`), source(name)));
+  await openFolder(`# Readme\n\n${names.map((name, i) => `![${name}](images/case-${i}.svg)`).join('\n\n')}\n`);
+
+  for (const [i, name] of names.entries()) {
+    // Every 20 pixels, the link under the mouse: '' for none
+    const expected = await electronApp.evaluate(async ({ BrowserWindow }, file) => {
+      const window = new BrowserWindow({ show: false, width: 700, height: 300 });
+      await window.loadFile(file);
+      const found = await window.webContents.executeJavaScript(`(() => { const found = [];
+        for (let y = 5; y < 200; y += 20) for (let x = 5; x < 600; x += 20) {
+          found.push(document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href') ?? '');
+        } return found; })()`);
+      window.destroy();
+      return found as string[];
+    }, path.join(docs, 'images', `case-${i}.svg`));
+    expect(new Set(expected).size, name).toBeGreaterThan(1);
+
+    await moveTo(image(name), { x: 5, y: 100 });
+    await expect(page.locator('.svg-links')).toBeAttached();
+    const actual = await page.evaluate(() => {
+      const host = document.querySelector('.svg-links > div')!;
+      const box = host.getBoundingClientRect();
+      const found: string[] = [];
+      for (let y = 5; y < 200; y += 20) for (let x = 5; x < 600; x += 20) {
+        found.push(host.shadowRoot!.elementFromPoint(box.x + x, box.y + y)?.closest('a')?.getAttribute('href') ?? '');
+      }
+      return found;
+    });
+    expect(actual, name).toEqual(expected);
+  }
+});
+
 test('AC1: a font in the SVG does not take its other styles from the links', async () => {
   write(path.join(docs, 'images', 'styled.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
 <style>@font-face { font-family: x; src: url(data:font/woff2;base64,AA) } .off { display: none }
@@ -612,7 +659,7 @@ test('AC5: a drawing keeps its zoom while another one is shown', async () => {
   await expect(page.locator('.tab--active')).toContainText('drawing.svg');
   await settle();
   const fitted = (await tabImage().boundingBox())!.width;
-  await tabImage().hover();
+  await page.mouse.move(700, 400);
   await page.keyboard.down('Control');
   for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100);
   await page.keyboard.up('Control');

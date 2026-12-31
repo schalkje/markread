@@ -61,13 +61,13 @@ describe('createLinkCopy', () => {
     expect(copy).not.toContain(trace);
   });
 
-  it('leaves out shapes that are not drawn themselves, with what is in them', () => {
-    for (const name of ['mask', 'clipPath', 'pattern', 'marker', 'linearGradient', 'unknown']) {
+  it('leaves out what it does not know, with what is in it', () => {
+    for (const name of ['unknown', 'filter', 'metadata', 'title']) {
       const copy = createLinkCopy(svg(`<a href="a.md"><${name}><g><circle r="9"/></g></${name}><rect width="5"/></a>`), size)!;
       expect(copy.querySelector('circle'), name).toBeNull();
       expect(copy.querySelectorAll('a > rect')).toHaveLength(1);
     }
-    expect(copyOf('<a href="a.md"><switch><foreignObject>x.test</foreignObject><text>T</text></switch></a>')).toMatch(/<g><text>T/);
+    expect(copyOf('<a href="a.md"><switch><foreignObject>x.test</foreignObject><text>T</text></switch></a>')).toMatch(/<switch><g><\/g><text>T/);
   });
 
   it('knows links and shapes by what they are, whatever their prefix', () => {
@@ -75,6 +75,17 @@ describe('createLinkCopy', () => {
       + '<s:a l:href="a.md"><s:rect width="5"/></s:a><a href="no.md"/></s:svg>', size)!;
     expect([...copy.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['a.md']);
     expect(copy.querySelector('a > rect')).not.toBeNull();
+  });
+
+  it('keeps all that decides on shape, paint and place', () => {
+    const copy = copyOf('<g transform="rotate(90)" transform-origin="9 9" clip-path="url(#c)" pointer-events="none"><a href="C:/a.md">'
+      + '<path d="M0 0H9V9" fill="none" stroke="url(#g)" vector-effect="non-scaling-stroke"/><text xml:space="preserve" word-spacing="3">  A'
+      + '<textPath href="#p" startOffset="5">B</textPath><textPath href="https://x.test/a#p">C</textPath></text></a></g>'
+      + '<style media="print">a { display: none }</style><style>:root { font: 9px serif }</style>');
+    for (const part of ['transform-origin="9 9"', 'clip-path="url(#c)"', 'pointer-events="none"', 'href="C:/a.md"', 'fill="none"',
+      'stroke="url(#g)"', 'vector-effect', 'xml:space="preserve"', 'word-spacing', '>  A', '<textPath href="#p" startOffset="5">',
+      'media="print"', '[data-svg-root] { font: 9px serif }', 'data-svg-root=""']) expect(copy).toContain(part);
+    expect(copy).not.toContain('x.test');
   });
 
   it('keeps a style that uses a gradient of the SVG itself', () => {

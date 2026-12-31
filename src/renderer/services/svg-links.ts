@@ -2,9 +2,11 @@
  * The links in an SVG image (issue #34)
  *
  * An SVG in a document is an `<img>`: it looks right and cannot do anything, but its links cannot
- * be clicked either. Over the image comes an invisible copy with only shapes, text and links,
- * which catches the mouse on the links. The copy comes from a file that anyone can have made, so
- * whatever can run, load or reach outside the image is left out.
+ * be clicked either. Over the image comes an invisible copy, which catches the mouse.
+ *
+ * The rule for the copy: it behaves as the SVG does when a browser opens it, so what a click hits is
+ * what the reader sees there. All that decides on shape, paint and place stays. The file can come
+ * from anyone, so whatever can run, load or reach outside the image is left out.
  */
 
 import createDOMPurify from 'dompurify';
@@ -16,17 +18,29 @@ const MAX_LENGTH = 5 * 1024 * 1024;
 const SVG = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
 
-const TAGS = [
-  'svg', 'g', 'a', 'defs', 'symbol', 'use', 'style',
-  'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan',
+const XML = 'http://www.w3.org/XML/1998/namespace';
+
+const TAGS: readonly string[] = [
+  'svg', 'g', 'a', 'defs', 'symbol', 'use', 'style', 'switch',
+  'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'textPath',
+  'clipPath', 'mask', 'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
 ];
 
-const ATTRIBUTES = [
-  'id', 'class', 'style', 'href', 'target', 'transform', 'viewBox', 'preserveAspectRatio',
-  'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'dx', 'dy', 'width', 'height', 'd', 'points',
-  'stroke-width', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline',
-  'letter-spacing', 'textLength', 'lengthAdjust', 'display', 'visibility', 'xml:space',
+/**
+ * A picture can be clicked where it is, without the picture itself. HTML is left out, but a `<switch>`
+ * has to see that it was there, or it draws what is meant for a browser without HTML.
+ */
+const STAND_IN = new Map([['image', 'rect'], ['foreignObject', 'g']]);
+
+/** What DOMPurify does not know of the attributes for drawing */
+const MORE_ATTRIBUTES: readonly string[] = [
+  'cursor', 'dominant-baseline', 'font', 'glyph-orientation-horizontal', 'glyph-orientation-vertical', 'marker',
+  'pointer-events', 'requiredExtensions', 'side', 'spacing', 'target', 'text-overflow', 'unicode-bidi',
+  'vector-effect', 'white-space',
 ];
+
+/** As that of DOMPurify, and also a drive: follow-link.ts decides what an address opens */
+const ADDRESS = /^(?:(?:https?|mailto|[a-z]):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 
 /** CSS that can load something, or that hides such text behind an escape */
 const LOAD = /\\|@import|\b(url|src|image|image-set|cross-fade|element)\s*\(/i;
@@ -35,14 +49,17 @@ const LOAD = /\\|@import|\b(url|src|image|image-set|cross-fade|element)\s*\(/i;
 const LOCAL = /url\(\s*(['"]?)#[^'"()\\]*\1\s*\)/gi;
 const loads = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
 
+const ROOT = 'data-svg-root';
+
 const purify = createDOMPurify(window);
 purify.addHook('uponSanitizeElement', (node, data) => {
   if (data.tagName === 'style' && loads(node.textContent ?? '')) node.parentNode?.removeChild(node);
 });
 purify.addHook('uponSanitizeAttribute', (node, data) => {
-  const isLink = data.attrName === 'href';
-  if (isLink && node.nodeName.toLowerCase() === 'use') data.keepAttr = data.attrValue.trim().startsWith('#');
-  if (!isLink && loads(data.attrValue)) data.keepAttr = false;
+  // Only a link leads out of the SVG; a shape, a gradient or a line for text is used from the file itself
+  if (data.attrName !== 'href') {
+    if (loads(data.attrValue)) data.keepAttr = false;
+  } else if (node.nodeName.toLowerCase() !== 'a') data.keepAttr = data.attrValue.trim().startsWith('#');
   if (data.attrName === 'target' && data.attrValue === '_blank') data.forceKeepAttr = true;
 });
 
@@ -55,6 +72,8 @@ function cleanDeclarations(style: CSSStyleDeclaration): void {
 
 /** The styles of an SVG without what loads something. They are read in a document that shows nothing. */
 function cleanStyles(css: string): string {
+  // The copy is not the root of its document, so `:root` would not find it
+  css = css.replace(/:root\b/gi, `[${ROOT}]`);
   if (!loads(css)) return css;
   const inert = document.implementation.createHTMLDocument('');
   const element = inert.createElement('style');
@@ -75,39 +94,47 @@ function cleanStyleAttribute(css: string): string {
 }
 
 /**
- * Copy an element with only what the links need, and with plain names: a file can write `svg:a` for
- * a link and give its address in `xlink:href`, or in another prefix for the same thing. Whatever is
- * not known goes with all that is in it, such as the shapes of a mask, which are not drawn themselves.
+ * Copy an element with plain names: a file can write `svg:a` for a link and give its address in
+ * `xlink:href`, or in another prefix for the same thing. An element that is not known goes with all
+ * that is in it.
  */
 function copyKnown(from: Element, target: Document): SVGElement {
-  // A picture in a link can be clicked where it is; the picture itself is not needed
-  const name = from.localName === 'image' ? 'rect' : from.localName === 'switch' ? 'g' : from.localName;
-  const copy = target.createElementNS(SVG, name);
-  if (name === 'style') {
-    copy.textContent = cleanStyles(from.textContent ?? '');
-    return copy;
-  }
-
-  for (const attribute of Array.from(from.attributes)) {
-    const { namespaceURI, localName, value } = attribute;
+  const copy = target.createElementNS(SVG, STAND_IN.get(from.localName) ?? from.localName);
+  for (const { namespaceURI, localName, value } of Array.from(from.attributes)) {
     if (namespaceURI === XLINK && localName === 'href') {
       if (!from.hasAttribute('href')) copy.setAttribute('href', value);
+    } else if (namespaceURI === XML && localName === 'space') {
+      copy.setAttributeNS(XML, 'xml:space', value);
     } else if (!namespaceURI) {
       copy.setAttribute(localName, localName === 'style' ? cleanStyleAttribute(value) : value);
     }
   }
-  if (from.localName === 'image') copy.removeAttribute('href');
+
+  if (from.localName === 'style') {
+    copy.textContent = cleanStyles(from.textContent ?? '');
+    return copy;
+  }
+  if (from.localName === 'foreignObject') return copy;
+  if (from.localName === 'image') {
+    copy.removeAttribute('href');
+    copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; fill: #000 !important`);
+  }
 
   for (const child of Array.from(from.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
       copy.append(child.textContent ?? '');
     } else if (child instanceof Element && child.namespaceURI === SVG
-      && (TAGS.includes(child.localName) || child.localName === 'image' || child.localName === 'switch')) {
+      && (TAGS.includes(child.localName) || STAND_IN.has(child.localName))) {
       copy.append(copyKnown(child, target));
     }
   }
   return copy;
 }
+
+const ROOT_STYLE = [
+  'display: block', 'position: absolute', 'left: 0', 'top: 0', 'width: 100%', 'height: 100%',
+  'min-width: 0', 'min-height: 0', 'max-width: none', 'max-height: none', 'margin: 0', 'padding: 0', 'transform: none',
+].map((rule) => `${rule} !important`).join('; ');
 
 /**
  * The copy for the links of an SVG, or null when it has none. `size` is that of the image, for an
@@ -124,8 +151,10 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   known.replaceChild(copyKnown(root, known), known.documentElement);
 
   const clean = purify.sanitize(new XMLSerializer().serializeToString(known), {
-    ALLOWED_TAGS: TAGS,
-    ALLOWED_ATTR: ATTRIBUTES,
+    ALLOWED_TAGS: [...TAGS], // It changes the list it gets
+    ADD_ATTR: [...MORE_ATTRIBUTES],
+    ALLOWED_URI_REGEXP: ADDRESS,
+    FORBID_ATTR: ['tabindex'],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
     SANITIZE_DOM: false, // It does not come in the document itself, so its ids cannot hide anything
@@ -141,41 +170,42 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   }
   for (const name of ['x', 'y', 'width', 'height', 'transform']) copy.removeAttribute(name);
   // After the style of the SVG, which can hold the font of the text
-  copy.setAttribute('style', [
-    copy.getAttribute('style') ?? '',
-    ...[
-    'display: block', 'position: absolute', 'left: 0', 'top: 0', 'width: 100%', 'height: 100%',
-    'min-width: 0', 'min-height: 0', 'max-width: none', 'max-height: none', 'margin: 0', 'padding: 0', 'transform: none',
-    ].map((rule) => `${rule} !important`),
-  ].join('; '));
+  copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; ${ROOT_STYLE}`);
+  copy.setAttribute(ROOT, '');
   return copy;
 }
 
 /**
- * Put the copy in `container`, which has the size of the image, and follow its links. Gives the
- * function that stops it.
+ * Put the copy in `container`, which has the size of the image, and follow its links. `image` is what
+ * lies under it: that gets the mouse where the SVG has no link. Gives the function that stops it.
  */
 export function addLinkCopy(
   container: HTMLElement,
   copy: SVGSVGElement,
   source: LinkSource,
-  onHover: (address: string | null) => void
+  onHover: (address: string | null) => void,
+  image?: HTMLElement
 ): () => void {
   // The styles of the SVG reach everything inside this element and nothing outside it
   const frame = document.createElement('div');
   frame.className = 'svg-links';
   frame.style.cssText = 'position: absolute; inset: 0; overflow: hidden; contain: strict; opacity: 0; pointer-events: none;';
+  if (image) frame.style.cursor = getComputedStyle(image).cursor;
   const host = document.createElement('div');
   frame.append(host);
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
-  // An image does not take the font of the page. The mouse is only for links, also for a shape in a
-  // link that is drawn elsewhere in the file (`<use>`): that takes it from the link.
-  style.textContent = ':host { all: initial; position: absolute; inset: 0; pointer-events: none; } '
-    + '* { pointer-events: inherit !important; cursor: inherit !important; } '
-    + 'a { pointer-events: visible !important; cursor: pointer !important; }';
-  shadow.append(copy, style);
+  // An image does not take the font of the page
+  style.textContent = ':host { all: initial; position: absolute; inset: 0; cursor: inherit; }';
+  shadow.append(style, copy);
   container.append(frame);
+
+  // An image can be in a link of the document
+  const passOn = (e: Event) => {
+    const inLink = e.composedPath().some((element) => element instanceof SVGAElement && element.hasAttribute('href'));
+    if (!inLink) image?.dispatchEvent(new MouseEvent(e.type, e as MouseEvent));
+  };
+  for (const type of ['mouseover', 'mouseout', 'click', 'auxclick']) frame.addEventListener(type, passOn);
 
   const stop = listenForLinks(shadow, source, onHover);
   return () => {

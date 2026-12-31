@@ -62,7 +62,8 @@ The links in an SVG file work as [links in a diagram](links.md) do: hold the mou
 click to follow it. A relative address starts at the folder of the SVG file. In the image's own tab, links open in a
 new tab.
 
-This works for SVG files on your computer of up to 5 MB, not for an SVG from the web. Scripts, animations and
+This works for SVG files on your computer of up to 5 MB, not for an SVG from the web. A label that is written as HTML
+in the SVG, as draw.io does, cannot be clicked itself, but the shape around it can. Scripts, animations and
 anything the SVG would load from elsewhere never run.
 
 ## Supported Formats
