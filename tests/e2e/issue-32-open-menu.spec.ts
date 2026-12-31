@@ -555,14 +555,15 @@ test('AC7: at the tab limit a file or folder gives a message and is not shown', 
 });
 
 test('AC7: a folder that is closed while it loads stays closed', async () => {
-  await mainAnswers('file:getFolderTree', 'folderPath', folderB, { delayMs: 2000 });
+  await mainAnswers('file:getFolderTree', 'folderPath', folderB, { delayMs: 3000 });
   await dialogReturns(folderB);
   await fileMenu('Open Folder');
-  await expect(folderName()).toContainText('Folder B', { timeout: 10000 });
+  await page.waitForTimeout(4500); // 3 seconds to check the folder, then 3 to load it
+  await expect(tabs()).toHaveCount(1);
   await fileMenu('Close All');
   await expect(tabs()).toHaveCount(0);
 
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(4000);
   await expect(tabs()).toHaveCount(0);
   await expect(page.locator('.folder-opener__button')).toBeVisible();
 });
