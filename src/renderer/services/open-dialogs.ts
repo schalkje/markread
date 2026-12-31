@@ -1,12 +1,13 @@
 /**
  * Choosing a folder or file to open (issue #32)
  *
- * The one place that shows the system dialog and reads or registers what was chosen. It does not
- * depend on which page is visible, so the menu, the shortcuts, Home and the folder switcher all
- * use it. Showing the document is left to the caller.
+ * The one place that shows the system dialog and checks what was chosen. It does not depend on
+ * which page is visible, so the menu, the shortcuts, Home and the folder switcher all use it.
+ * Adding the folder and showing the document are left to the caller.
  */
 
 import type { Folder } from '@shared/types/entities';
+import { isSameFilePath } from '@shared/utils/link-fragments';
 import { useFoldersStore } from '../stores/folders';
 
 export type PickResult<T> =
@@ -15,9 +16,8 @@ export type PickResult<T> =
   | { status: 'failed'; message: string };
 
 export interface PickedFolder {
-  folderId: string;
-  folderPath: string;
-  /** The folder was open before; it is only made the active one */
+  /** The open folder with this path, or a new one that is not added to the store yet */
+  folder: Folder;
   wasOpen: boolean;
 }
 
@@ -34,7 +34,7 @@ function failed(what: string, reason: unknown): { status: 'failed'; message: str
 }
 
 /** Watch a folder for changes. A folder that cannot be watched still opens. */
-async function watchFolder(folderPath: string): Promise<void> {
+export async function watchFolder(folderPath: string): Promise<void> {
   try {
     const result = await window.electronAPI.file.watchFolder({
       folderPath,
@@ -82,7 +82,7 @@ function createLocalFolder(folderPath: string): Folder {
   };
 }
 
-/** Let the user choose a folder, and make it the active one */
+/** Let the user choose a folder that can be read */
 export async function pickFolder(): Promise<PickResult<PickedFolder>> {
   try {
     const dialog = await window.electronAPI.file.openFolderDialog({});
@@ -91,16 +91,12 @@ export async function pickFolder(): Promise<PickResult<PickedFolder>> {
     const folderPath: string | undefined = dialog.folderPath;
     if (!folderPath) return CANCELLED;
 
-    // Check first, so that a folder that cannot be read is not added
     const tree = await window.electronAPI.file.getFolderTree({ folderPath, includeHidden: false, maxDepth: 1 });
     if (!tree?.success) return failed('Cannot open the folder', tree?.error);
 
-    const newFolder = createLocalFolder(folderPath);
-    const folder = useFoldersStore.getState().addFolder(newFolder);
-    const wasOpen = folder !== newFolder;
-    if (!wasOpen) void watchFolder(folderPath);
-
-    return { status: 'picked', value: { folderId: folder.id, folderPath, wasOpen } };
+    const open = useFoldersStore.getState().folders
+      .find((f) => f.type === 'local' && isSameFilePath(f.path, folderPath));
+    return { status: 'picked', value: { folder: open ?? createLocalFolder(folderPath), wasOpen: !!open } };
   } catch (err) {
     return failed('Cannot open the folder', err);
   }

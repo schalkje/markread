@@ -9,7 +9,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTabsStore } from '../stores/tabs';
 import { useFoldersStore } from '../stores/folders';
-import { pickFile, pickFolder, type PickResult } from '../services/open-dialogs';
+import { pickFile, pickFolder, watchFolder, type PickResult } from '../services/open-dialogs';
 import { useSettingsStore } from '../stores/settings';
 import { recentsFavoritesService } from '../services/recents-favorites-service';
 import { useRecentsFavorites } from '../hooks/useRecentsFavorites';
@@ -74,6 +74,7 @@ import { ensureUniqueTabId, generateDirectFileTabId, generateFolderFileTabId, ge
 import { findDefaultFile } from '@shared/constants/defaultFiles';
 import { removeFromConnectionHistory } from '../utils/connection-history';
 import type { Folder } from '@shared/types/entities';
+import { isSameFilePath } from '@shared/utils/link-fragments';
 import './AppLayout.css';
 
 // T016: Base layout component with sidebar/content/toolbar structure
@@ -2709,7 +2710,7 @@ const AppLayout: React.FC = () => {
     // Check ALL tabs to find one that matches BOTH file path AND context
     // This allows the same file to exist in different contexts (direct vs folder)
     const existingTab = Array.from(tabs.values()).find(t =>
-      t.filePath === filePath && t.folderId === contextFolderId
+      isSameFilePath(t.filePath, filePath) && t.folderId === contextFolderId
     );
 
     if (existingTab) {
@@ -2914,13 +2915,18 @@ const AppLayout: React.FC = () => {
    * T098: Handle folder opened from FolderOpener component
    * Auto-opens the first markdown file in the folder
    */
-  const handleFolderOpened = async (folderPath: string) => {
+  /**
+   * Open the first document of a folder that is in the store.
+   * Returns what went wrong, or null.
+   */
+  const handleFolderOpened = async (openedPath: string): Promise<string | null> => {
+    const { folders, activeFolderId: currentActiveFolderId } = useFoldersStore.getState();
+    // The same folder can be written differently, for example in the recent items (issue #32)
+    const addedFolder = folders.find(f => isSameFilePath(f.path, openedPath));
+    const folderId = addedFolder?.id || currentActiveFolderId;
+    const folderPath = addedFolder?.path ?? openedPath;
+    let problem: string | null = null;
     try {
-      // Get the folder ID that was just added (FolderOpener already added it to the store)
-      const { folders, activeFolderId: currentActiveFolderId } = useFoldersStore.getState();
-      const addedFolder = folders.find(f => f.path === folderPath);
-      const folderId = addedFolder?.id || currentActiveFolderId;
-
       // Mark folder as being initialized to prevent auto-switch
       if (folderId) {
         initializingFoldersRef.current.add(folderId);
@@ -2940,7 +2946,9 @@ const AppLayout: React.FC = () => {
         excludedFolders,
       });
 
-      if (result?.success && result.tree) {
+      if (!result?.success || !result.tree) {
+        problem = `Cannot open the folder: ${result?.error ?? 'unknown error'}`;
+      } else {
         // Get default files settings for priority-based file opening
         const { settings } = useSettingsStore.getState();
         const defaultFilesToOpen = settings.behavior.defaultFilesToOpen;
@@ -2999,7 +3007,9 @@ const AppLayout: React.FC = () => {
         if (firstFilePath) {
           // Read and open the first file
           const fileResult = await window.electronAPI?.file?.read({ filePath: firstFilePath });
-          if (fileResult?.success && fileResult.content) {
+          if (!fileResult?.success || fileResult.content === undefined) {
+            problem = `Cannot open ${firstFilePath}: ${fileResult?.error ?? 'unknown error'}`;
+          } else {
             setCurrentFile(firstFilePath);
             contentCacheRef.current.set(firstFilePath, fileResult.content);
             setCurrentContent(fileResult.content);
@@ -3131,7 +3141,7 @@ const AppLayout: React.FC = () => {
       const { folders: allFolders } = useFoldersStore.getState();
       const isRepository = allFolders.find(f => f.path === folderPath && f.type === 'repository');
 
-      if (!isRepository) {
+      if (!isRepository && !problem) {
         try {
           const folderName = folderPath.split(/[/\\]/).pop() || 'Folder';
           await recentsFavoritesService.addRecent({
@@ -3146,46 +3156,79 @@ const AppLayout: React.FC = () => {
       }
     } catch (err) {
       console.error('Error auto-opening first file:', err);
+      problem = `Cannot open the folder: ${err instanceof Error ? err.message : err}`;
     } finally {
       // Clear initializing flag
-      const { folders } = useFoldersStore.getState();
-      const addedFolder = folders.find(f => f.path === folderPath);
-      if (addedFolder) {
-        initializingFoldersRef.current.delete(addedFolder.id);
+      if (folderId) {
+        initializingFoldersRef.current.delete(folderId);
       }
     }
+    return problem;
   };
 
   /** Show one system dialog at a time, and report a failure (issue #32) */
-  const chooseAndOpen = async <T,>(pick: () => Promise<PickResult<T>>, open: (value: T) => Promise<void>) => {
+  const chooseAndOpen = async <T,>(pick: () => Promise<PickResult<T>>, open: (value: T) => Promise<string | null>) => {
     if (isChoosingRef.current) return;
     isChoosingRef.current = true;
+    let result: PickResult<T>;
     try {
-      const result = await pick();
-      if (result.status === 'failed') {
-        setToast({ message: result.message, type: 'error' });
-      } else if (result.status === 'picked') {
-        await open(result.value);
-      }
+      result = await pick();
     } finally {
-      isChoosingRef.current = false;
+      isChoosingRef.current = false; // Opening can take long, and does not keep the dialog busy
+    }
+    if (result.status === 'cancelled') return;
+    const problem = result.status === 'failed' ? result.message : await open(result.value);
+    if (problem) setToast({ message: problem, type: 'error' });
+  };
+
+  /** Go to a tab that is open, and move its file or folder to the top of the recent items */
+  const goToOpenTab = async (tab: Tab, path: string, type: ItemType) => {
+    useTabsStore.getState().setActiveTab(tab.id);
+    setShowHome(false);
+    try {
+      const displayName = path.split(/[/\\]/).filter(Boolean).pop() || path;
+      await recentsFavoritesService.addRecent({ path, type, lastOpened: Date.now(), displayName });
+    } catch (error) {
+      console.error('[AppLayout] Failed to track in recents:', path, error);
     }
   };
 
-  /** Let the user choose a file and open it on its own, not as part of the active folder */
-  const openFile = () => chooseAndOpen(pickFile, ({ filePath, content }) =>
-    handleFileOpened(filePath, content, 'direct'));
-
-  /** Let the user choose a folder and open its first document, or go to it when it is open */
-  const openFolder = () => chooseAndOpen(pickFolder, async ({ folderId, folderPath, wasOpen }) => {
-    const { tabs, setActiveTab } = useTabsStore.getState();
-    const openTab = wasOpen ? Array.from(tabs.values()).find((t) => t.folderId === folderId) : undefined;
+  /** Let the user choose a file. It opens on its own, unless a tab already shows it. */
+  const openFile = () => chooseAndOpen(pickFile, async ({ filePath, content }) => {
+    const tabs = Array.from(useTabsStore.getState().tabs.values()).filter((t) => isSameFilePath(t.filePath, filePath));
+    const openTab = tabs.find((t) => t.isDirectFile) ?? tabs[0];
     if (openTab) {
-      setActiveTab(openTab.id);
+      await goToOpenTab(openTab, filePath, ItemType.FILE);
     } else {
-      await handleFolderOpened(folderPath);
+      await handleFileOpened(filePath, content, 'direct');
     }
-    setShowHome(false);
+    return null;
+  });
+
+  /** Let the user choose a folder. Its first document opens, unless the folder already has a tab. */
+  const openFolder = () => chooseAndOpen(pickFolder, async ({ folder, wasOpen }) => {
+    const { addFolder, removeFolder, setActiveFolder, activeFolderId: previousFolderId } = useFoldersStore.getState();
+    const openTab = Array.from(useTabsStore.getState().tabs.values()).find((t) => t.folderId === folder.id);
+    if (openTab) {
+      addFolder(folder); // Makes the open folder the active one
+      await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
+      return null;
+    }
+
+    if (initializingFoldersRef.current.has(folder.id)) return null; // It is being opened already
+
+    // Before the folder becomes active: an active folder without tabs opens its first document too
+    initializingFoldersRef.current.add(folder.id);
+    addFolder(folder);
+    const problem = await handleFolderOpened(folder.path);
+    if (!problem) {
+      if (!wasOpen) void watchFolder(folder.path);
+      setShowHome(false);
+    } else if (!wasOpen) {
+      removeFolder(folder.id);
+      if (previousFolderId) setActiveFolder(previousFolderId);
+    }
+    return problem;
   });
 
   openActionsRef.current = { openFile, openFolder };

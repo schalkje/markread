@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { pickFile, pickFolder } from '../../../src/renderer/services/open-dialogs';
+import { pickFile, pickFolder, watchFolder } from '../../../src/renderer/services/open-dialogs';
 import { useFoldersStore } from '../../../src/renderer/stores/folders';
 
 const file = {
@@ -22,26 +22,25 @@ beforeEach(() => {
 const folders = () => useFoldersStore.getState().folders;
 
 describe('pickFolder', () => {
-  it('adds the chosen folder, makes it active and watches it', async () => {
+  it('gives a new folder, without adding it', async () => {
     file.openFolderDialog.mockResolvedValue({ success: true, folderPath: 'C:\\docs\\Guide' });
-    const result = await pickFolder();
-    expect(folders()).toHaveLength(1);
-    expect(folders()[0]).toMatchObject({ path: 'C:\\docs\\Guide', displayName: 'Guide', type: 'local' });
-    expect(result).toEqual({
+    expect(await pickFolder()).toMatchObject({
       status: 'picked',
-      value: { folderId: folders()[0].id, folderPath: 'C:\\docs\\Guide', wasOpen: false },
+      value: { wasOpen: false, folder: { path: 'C:\\docs\\Guide', displayName: 'Guide', type: 'local' } },
     });
-    expect(useFoldersStore.getState().activeFolderId).toBe(folders()[0].id);
-    expect(file.watchFolder).toHaveBeenCalledTimes(1);
+    expect(folders()).toEqual([]);
   });
 
-  it('goes to a folder that is already open, without a second entry or watcher', async () => {
-    file.openFolderDialog.mockResolvedValue({ success: true, folderPath: '/docs' });
-    await pickFolder();
-    const result = await pickFolder();
-    expect(result).toMatchObject({ status: 'picked', value: { wasOpen: true, folderId: folders()[0].id } });
+  it('gives the open folder, also when its path is written differently', async () => {
+    file.openFolderDialog.mockResolvedValue({ success: true, folderPath: 'C:\\docs\\Guide' });
+    const first = await pickFolder();
+    if (first.status !== 'picked') throw new Error('not picked');
+    const open = { ...first.value.folder, path: 'c:/docs/Guide' };
+    useFoldersStore.getState().addFolder(open);
+
+    expect(await pickFolder()).toEqual({ status: 'picked', value: { folder: open, wasOpen: true } });
+    expect(useFoldersStore.getState().addFolder({ ...open, id: 'other', path: 'C:\\docs\\Guide' })).toBe(open);
     expect(folders()).toHaveLength(1);
-    expect(file.watchFolder).toHaveBeenCalledTimes(1);
   });
 
   it('changes nothing when the dialog is cancelled', async () => {
@@ -60,12 +59,6 @@ describe('pickFolder', () => {
   it('reports a dialog that fails', async () => {
     file.openFolderDialog.mockResolvedValue({ success: false, error: 'no display' });
     expect(await pickFolder()).toEqual({ status: 'failed', message: 'Cannot show the folder dialog: no display' });
-  });
-
-  it('opens a folder that cannot be watched', async () => {
-    file.openFolderDialog.mockResolvedValue({ success: true, folderPath: '/docs' });
-    file.watchFolder.mockRejectedValue(new Error('too many files'));
-    expect(await pickFolder()).toMatchObject({ status: 'picked' });
   });
 });
 
@@ -92,5 +85,12 @@ describe('pickFile', () => {
   it('reports a call that throws', async () => {
     file.openFileDialog.mockRejectedValue(new Error('no handler'));
     expect(await pickFile()).toEqual({ status: 'failed', message: 'Cannot open the file: no handler' });
+  });
+});
+
+describe('watchFolder', () => {
+  it('does not fail when a folder cannot be watched', async () => {
+    file.watchFolder.mockRejectedValue(new Error('too many files'));
+    await expect(watchFolder('/docs')).resolves.toBeUndefined();
   });
 });

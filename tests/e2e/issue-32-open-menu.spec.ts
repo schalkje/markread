@@ -13,6 +13,7 @@ import { test, expect, _electron as electron, ElectronApplication, Page, Locator
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/32');
 
@@ -65,7 +66,7 @@ test.beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-32-'));
   folderA = path.join(root, 'Folder A');
   folderB = path.join(root, 'Folder B');
-  write(path.join(folderA, 'README.md'), '# Readme A\n');
+  write(path.join(folderA, 'README.md'), '# Readme A\n\n[To B](../Folder%20B/other.md)\n');
   write(path.join(folderB, 'README.md'), '# Readme B\n');
   write(path.join(folderB, 'other.md'), '# Other B\n');
   looseFile = write(path.join(root, 'loose', 'single.md'), '# Single\n');
@@ -198,4 +199,128 @@ test('AC7: a folder or file that cannot be opened gives an error message', async
   await expect(heading()).toHaveText('Readme A');
   await expect(tabs()).toHaveCount(1);
   expect(await openFolderNames()).toEqual(['Folder A']);
+});
+
+/** Replace the answer of one call to the main process for one path */
+async function mainAnswers(channel: string, key: string, value: string, answer: { delayMs?: number; error?: string }): Promise<void> {
+  await electronApp.evaluate(({ ipcMain }, { channel, key, value, answer }) => {
+    type Handler = (event: unknown, payload: Record<string, unknown>) => Promise<unknown>;
+    const original = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers.get(channel)!;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, payload) => {
+      if (payload[key] === value && payload.maxDepth !== 1) {
+        if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
+        if (answer.error) return { success: false, error: answer.error };
+      }
+      return original(event, payload);
+    });
+  }, { channel, key, value, answer });
+}
+
+test('AC6: a file that is open from its folder is activated', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+
+  await dialogReturns(path.join(folderA, 'README.md'));
+  await fileMenu('Open File');
+  await expect(heading()).toHaveText('Readme A');
+  await expect(tabs()).toHaveCount(2);
+  await expect(folderName()).toContainText('Folder A');
+});
+
+test('AC6: a folder opened from the recent items is not opened again', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  // Close both folders by closing their tabs, and open B from the list on Home
+  for (let left = 2; left > 0; left--) {
+    await tabs().first().hover();
+    await page.getByTestId('tab-close').first().click();
+    await expect(tabs()).toHaveCount(left - 1);
+  }
+  await page.locator('.item-card', { hasText: 'Folder B' }).click();
+  await expect(heading()).toHaveText('Readme B');
+
+  await fileMenu('Open Folder');
+  await page.waitForTimeout(500);
+  await expect(tabs()).toHaveCount(1);
+  expect(await openFolderNames()).toEqual(['Folder B']);
+});
+
+test('AC6: a folder that is open without tabs gets one tab', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  // The only tab of folder A follows a link to folder B, and moves there when it is revealed
+  await tabs().first().click();
+  await page.locator('.markdown-viewer__buffer--active a', { hasText: 'To B' }).click();
+  await expect(heading()).toHaveText('Other B');
+  await activeTab().click({ button: 'right' });
+  await page.getByTestId('tab-context-menu-reveal-in-sidebar').click();
+  await expect(folderName()).toContainText('Folder B');
+
+  await dialogReturns(folderA);
+  await fileMenu('Open Folder');
+  await expect(heading()).toHaveText('Readme A');
+  await page.waitForTimeout(500);
+  await expect(tabs()).toHaveCount(3);
+});
+
+test('AC6: opening an open folder again moves it to the top of the recent items', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await dialogReturns(folderA);
+  await fileMenu('Open Folder');
+  await expect(heading()).toHaveText('Readme A');
+  await page.locator('.tab--home').click();
+  await expect(page.locator('.item-card', { hasText: 'Folder' }).first()).toContainText('Folder A');
+});
+
+test('AC1: a folder whose first document is empty opens', async () => {
+  const empty = path.join(root, 'Folder Empty');
+  write(path.join(empty, 'README.md'), '');
+  await dialogReturns(empty);
+  await fileMenu('Open Folder');
+  await expect(tabs()).toHaveCount(2);
+  await expect(folderName()).toContainText('Folder Empty');
+});
+
+test('AC1: another dialog can be opened while a folder is still loading', async () => {
+  await mainAnswers('file:getFolderTree', 'folderPath', folderB, { delayMs: 3000 });
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await fileMenu('Open Folder'); // The same folder again, while it loads
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expect(heading()).toHaveText('Single', { timeout: 2000 });
+
+  await expect(heading()).toHaveText('Readme B', { timeout: 10000 });
+  await page.waitForTimeout(500);
+  await expect(tabs()).toHaveCount(3);
+});
+
+test('AC7: a folder whose first document cannot be read gives an error message', async () => {
+  await mainAnswers('file:read', 'filePath', path.join(folderB, 'README.md'), { error: 'EBUSY' });
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expect(page.locator('.toast--error')).toContainText('EBUSY');
+  await expect(heading()).toHaveText('Readme A');
+  await expect(tabs()).toHaveCount(1);
+  expect(await openFolderNames()).toEqual(['Folder A']);
+});
+
+test('AC7: a folder that may not be read gives an error message', async () => {
+  test.skip(process.platform !== 'win32', 'uses icacls');
+  const user = os.userInfo().username;
+  execFileSync('icacls', [folderB, '/deny', `${user}:(RD)`]);
+  try {
+    await dialogReturns(folderB);
+    await fileMenu('Open Folder');
+    await expect(page.locator('.toast--error')).toContainText('Folder cannot be read');
+    expect(await openFolderNames()).toEqual(['Folder A']);
+  } finally {
+    execFileSync('icacls', [folderB, '/remove:d', user]);
+  }
 });

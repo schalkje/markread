@@ -1,4 +1,5 @@
 import { ipcMain, dialog, BrowserWindow, shell, app } from 'electron';
+import type { OpenDialogOptions, OpenDialogReturnValue, WebContents } from 'electron';
 import { readFile, stat, readdir } from 'fs/promises';
 import * as path from 'path';
 import { z } from 'zod';
@@ -16,6 +17,12 @@ import { resolveLinkPath } from './services/path-resolver';
 // Helper: Validate IPC payload with Zod schema
 function validatePayload<T>(schema: z.ZodSchema<T>, payload: unknown): T {
   return schema.parse(payload);
+}
+
+// Helper: Show an open dialog that stays on top of the window that asked for it (issue #32)
+function showOpenDialog(sender: WebContents, options: OpenDialogOptions): Promise<OpenDialogReturnValue> {
+  const parent = BrowserWindow.fromWebContents(sender);
+  return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options);
 }
 
 // T034: file:read IPC handler
@@ -48,9 +55,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
   });
 
   // T035: file:openFileDialog IPC handler
-  ipcMain.handle('file:openFileDialog', async () => {
+  ipcMain.handle('file:openFileDialog', async (event) => {
     try {
-      const result = await dialog.showOpenDialog({
+      const result = await showOpenDialog(event.sender, {
         properties: ['openFile'],
         filters: [{ name: 'Markdown Files', extensions: ['md', 'markdown'] }],
       });
@@ -68,7 +75,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
   });
 
   // T098: file:openFolderDialog IPC handler
-  ipcMain.handle('file:openFolderDialog', async (_event, payload) => {
+  ipcMain.handle('file:openFolderDialog', async (event, payload) => {
     try {
       const OpenFolderPayloadSchema = z.object({
         defaultPath: z.string().optional(),
@@ -76,7 +83,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
 
       const { defaultPath } = validatePayload(OpenFolderPayloadSchema, payload);
 
-      const result = await dialog.showOpenDialog({
+      const result = await showOpenDialog(event.sender, {
         properties: ['openDirectory'],
         defaultPath,
       });
@@ -290,6 +297,16 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
         return {
           success: false,
           error: `Folder not found: ${error.message}`,
+        };
+      }
+
+      // Below the root an unreadable folder is left out, but the root itself has to be readable
+      try {
+        await readdir(folderPath);
+      } catch (error: any) {
+        return {
+          success: false,
+          error: `Folder cannot be read: ${error.message}`,
         };
       }
 
