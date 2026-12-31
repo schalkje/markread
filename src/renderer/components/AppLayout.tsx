@@ -3227,13 +3227,15 @@ const AppLayout: React.FC = () => {
     addFolder(folder);
     if (await handleFolderOpened(folder.path)) return;
     // The user can open a document from the tree in the meantime, and then the folder stays
-    if (Array.from(useTabsStore.getState().tabs.values()).some((t) => t.folderId === folder.id)) return;
+    const { tabs, getActiveTab } = useTabsStore.getState();
+    if (getActiveTab()?.folderId === folder.id) return;
+    const hasTabs = Array.from(tabs.values()).some((t) => t.folderId === folder.id);
 
     const { folders, activeFolderId, removeFolder } = useFoldersStore.getState();
     if (activeFolderId === folder.id && (!previousFolderId || folders.some((f) => f.id === previousFolderId))) {
       useFoldersStore.setState({ activeFolderId: previousFolderId });
     }
-    if (!openedFolder) removeFolder(folder.id);
+    if (!openedFolder && !hasTabs) removeFolder(folder.id);
   };
 
   /** Show one system dialog at a time, and report a failure (issue #32) */
@@ -3301,8 +3303,9 @@ const AppLayout: React.FC = () => {
     if (openTab) {
       useFoldersStore.getState().setActiveFolder(folder.id);
       const wasLoaded = contentCacheRef.current.has(openTab.filePath);
+      const isDocument = !openTab.filePath.startsWith('diagram://') && !openTab.filePath.endsWith(']'); // Not a listing
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
-      if (!wasLoaded) return; // Then the tab loads its file itself
+      if (!isDocument || !wasLoaded) return; // A tab that was not loaded loads its file itself
       // Its file can have changed while another document was showing
       const { filePath } = openTab;
       const result = await window.electronAPI?.file?.read({ filePath });
