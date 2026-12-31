@@ -34,11 +34,16 @@ function write(file: string, content: string | Buffer): string {
 
 /** A PNG with this width, 40 high */
 async function png(width: number): Promise<Buffer> {
-  return Buffer.from(await electronApp.evaluate(({ nativeImage }, w) => {
-    const pixels = Buffer.alloc(w * 40 * 4);
-    for (let i = 0; i < pixels.length; i += 4) pixels.writeUInt32LE(0xff0969da, i);
-    return nativeImage.createFromBitmap(pixels, { width: w, height: 40 }).toPNG().toString('base64');
-  }, width), 'base64');
+  let base64 = '';
+  // Playwright can lose its connection to the main process while the application starts
+  await expect(async () => {
+    base64 = await electronApp.evaluate(({ nativeImage }, w) => {
+      const pixels = Buffer.alloc(w * 40 * 4);
+      for (let i = 0; i < pixels.length; i += 4) pixels.writeUInt32LE(0xff0969da, i);
+      return nativeImage.createFromBitmap(pixels, { width: w, height: 40 }).toPNG().toString('base64');
+    }, width);
+  }).toPass({ timeout: 10000 });
+  return Buffer.from(base64, 'base64');
 }
 
 /** The widths of the images in the PDF, smallest first */
