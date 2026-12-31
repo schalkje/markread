@@ -49,12 +49,13 @@ Example:
   reloading it; `./README.md` without a fragment scrolls to the top.
 - `Ctrl`/`Cmd`+click opens the page in a new tab and `Shift`+click in a new window; both honour the fragment.
   Opening a page that is already open in another tab focuses that tab and keeps its scroll position.
-  The middle mouse button does the same as `Ctrl`+click.
+  The middle mouse button does the same as `Ctrl`+click. A link to a folder without a README shows its listing,
+  with `Ctrl` or the middle button also in a new tab.
 - An external link (`http` or `https`) opens in your browser. MarkRead first shows the address and asks. Choose
   "Don't ask again" to skip the question; **Settings > Behavior > Ask before opening external links** turns it on again.
 - Links with another scheme, such as `mailto:`, are not opened.
-- Links in Mermaid diagrams (`click A "docs/setup.md#install"`) follow the same rules, and `_blank` opens a new tab.
-  When the diagram is in its own tab, its links open in a new tab, so that the diagram stays open.
+- Links in Mermaid diagrams (`click A "docs/setup.md#install"`) follow the same rules. In a flowchart `_blank` opens a
+  new tab. When the diagram is in its own tab, its links open in a new tab, so that the diagram stays open.
 
 [Jump to section](## Reference Links)
 

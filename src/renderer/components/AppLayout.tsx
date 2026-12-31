@@ -2338,9 +2338,23 @@ const AppLayout: React.FC = () => {
 
     const handleShowDirectoryListing = async (event: Event) => {
       const customEvent = event as CustomEvent;
-      const { directoryPath, content, virtualPath } = customEvent.detail;
+      const { directoryPath, content, virtualPath, newTab, folderId } = customEvent.detail;
 
       console.log('[DirectoryListing] Showing directory:', directoryPath);
+
+      // Issue #36: a link that asks for a new tab, or is in a diagram that has its own tab
+      if (newTab) {
+        contentCacheRef.current.set(virtualPath, content);
+        const targetFolderId = folderId === undefined ? useFoldersStore.getState().activeFolderId : folderId;
+        const tab = await useTabsStore.getState().openFileInNewTab(virtualPath, targetFolderId || undefined, null);
+        if (tab) {
+          const title = `${directoryPath.split(/[/\\]/).pop() || 'Directory'}/`;
+          useTabsStore.setState((state) => ({
+            tabs: new Map(state.tabs).set(tab.id, { ...(state.tabs.get(tab.id) ?? tab), title }),
+          }));
+        }
+        return;
+      }
 
       // Mark as manually loaded
       contentLoadedManually.current = true;

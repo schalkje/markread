@@ -175,6 +175,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   // Link preview state
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
 
+  // The parent gives a new function at every render, for example while the page scrolls
+  const onFileLinkRef = useRef(onFileLink);
+  onFileLinkRef.current = onFileLink;
+
   // Track previous filePath to detect navigation
   const previousFilePathRef = useRef<string | undefined>(undefined);
 
@@ -419,15 +423,12 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     };
 
     return listenForLinks(container, {
-      documentPath: onFileLink ? filePath : undefined,
+      documentPath: filePath,
       documentTitle,
       showHeading,
-      openDocument: (path, fragment) => onFileLink?.(path, fragment),
-      openInNewTab: (path, fragment) => {
-        window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath: path, fragment } }));
-      },
+      openDocument: (path, fragment) => onFileLinkRef.current?.(path, fragment),
     }, setHoveredLink);
-  }, [filePath, onFileLink, activeBuffer, content]);
+  }, [filePath, activeBuffer, content]);
 
   // T047: Apply zoom with CSS transform and preserve scroll position
   useEffect(() => {

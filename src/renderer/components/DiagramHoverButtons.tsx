@@ -54,6 +54,11 @@ export function useDiagramHoverButtons({
   const observerRef = useRef<MutationObserver | null>(null);
   const timersRef = useRef<Map<HTMLElement, { show?: NodeJS.Timeout; hide?: NodeJS.Timeout }>>(new Map());
 
+  // The parent gives a new function at every render. With it as a dependency, a render, such as the
+  // one that shows the address of a link in the diagram, would stop the timers below (issue #36).
+  const onActionCompleteRef = useRef(onActionComplete);
+  onActionCompleteRef.current = onActionComplete;
+
   const handleAction = useCallback(async (action: string, diagramElement: HTMLElement) => {
     let result;
     switch (action) {
@@ -86,23 +91,15 @@ export function useDiagramHoverButtons({
         window.dispatchEvent(new CustomEvent('diagram:open-tab', {
           detail: { svgContent, mermaidCode, heading },
         }));
-        if (onActionComplete) {
-          onActionComplete('open-tab', true);
-        }
+        onActionCompleteRef.current?.('open-tab', true);
         return;
       }
       default:
         return;
     }
 
-    if (onActionComplete) {
-      onActionComplete(
-        action,
-        result.success,
-        result.error?.message
-      );
-    }
-  }, [copyAsPNG, copyCode, saveDiagram, onActionComplete]);
+    onActionCompleteRef.current?.(action, result.success, result.error?.message);
+  }, [copyAsPNG, copyCode, saveDiagram]);
 
   const attachButtons = useCallback((diagram: HTMLElement) => {
     // Skip if already has buttons

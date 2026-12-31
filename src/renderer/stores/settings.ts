@@ -80,6 +80,7 @@ interface SettingsState {
   saveSettings: () => Promise<boolean>;
   updateAppearance: (updates: Partial<Settings['appearance']>) => void;
   updateBehavior: (updates: Partial<Settings['behavior']>) => void;
+  saveBehavior: (updates: Partial<Settings['behavior']>) => Promise<boolean>;
   updateSearch: (updates: Partial<Settings['search']>) => void;
   updatePerformance: (updates: Partial<Settings['performance']>) => void;
   updateAdvanced: (updates: Partial<Settings['advanced']>) => void;
@@ -139,6 +140,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       },
       isDirty: true,
     }));
+  },
+
+  // Issue #36: a choice made outside the settings window. Only this change is saved: the settings
+  // in memory can hold changes the reader did not save, or miss those of another window.
+  saveBehavior: async (updates) => {
+    set((state) => ({
+      settings: { ...state.settings, behavior: { ...state.settings.behavior, ...updates } },
+    }));
+    try {
+      const stored = await window.electronAPI.settings.load({});
+      if (!stored.success || !stored.settings) throw new Error(stored.error || 'Settings could not be read');
+      const result = await window.electronAPI.settings.save({
+        settings: { ...stored.settings, behavior: { ...stored.settings.behavior, ...updates } },
+      });
+      if (!result.success) throw new Error(result.error);
+      return true;
+    } catch (error) {
+      console.error('Error saving settings:', error);
+      return false;
+    }
   },
 
   updateBehavior: (updates) => {

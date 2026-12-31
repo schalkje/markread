@@ -26,10 +26,20 @@ flowchart LR
   click stage "docs/lifecycle.md#2-refine" "Refine stage"
   click tab "docs/lifecycle.md#2-refine" "In a new tab" _blank
   click here "#below"
+  web --> folder[Folder]
   click web "${ADDRESS}" _blank
+  click folder "notes/"
+\`\`\`
+
+\`\`\`mermaid
+stateDiagram-v2
+  Draft --> Final
+  click Draft href "docs/lifecycle.md"
 \`\`\`
 
 [Text link](https://example.com/text)
+
+[Folder](notes)
 
 [Text document](docs/lifecycle.md#2-refine)
 
@@ -93,6 +103,15 @@ async function expectAtTop(heading: string): Promise<void> {
 /** Something that must not happen: give it time, and then look once */
 const settle = () => page.waitForTimeout(700);
 
+/** The mouse enters the diagram on a link, which may not keep its buttons away */
+async function openDiagramInTab(): Promise<void> {
+  await expect(node('Draft')).toBeVisible();
+  await settle();
+  const diagram = viewer().locator('.mermaid-diagram').first();
+  await node('Here').hover();
+  await diagram.locator('[data-action="open-tab"]').click();
+}
+
 async function screenshot(name: string): Promise<void> {
   if (!process.env.EVIDENCE) return;
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
@@ -103,6 +122,7 @@ test.beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-36-'));
   docs = path.join(root, 'My Docs');
   write(path.join(docs, 'README.md'), README);
+  write(path.join(docs, 'notes', 'one.md'), '# One\n');
   write(path.join(docs, 'docs', 'lifecycle.md'), `# Lifecycle\n\n${FILLER}\n## 2. Refine\n\n${FILLER}`);
   // Settings as an earlier version stored them, without a choice of the reader
   write(path.join(root, 'user-data', 'settings.json'),
@@ -148,6 +168,39 @@ test('AC2: Ctrl on a link in the text opens a new tab at the heading', async () 
   await expectAtTop('2. Refine');
 });
 
+test('AC2: a state diagram link opens in the same tab, although Mermaid gives it _blank', async () => {
+  await openFolder();
+  await node('Draft').click();
+  await expect(viewer().locator('h1')).toHaveText('Lifecycle');
+  expect(await tabs().count()).toBe(1);
+});
+
+test('AC2: a folder opens in the same tab, and with Ctrl in a new one', async () => {
+  await openFolder();
+  await viewer().getByRole('link', { name: 'Folder' }).click({ modifiers: ['Control'] });
+  await expect(tabs()).toHaveCount(2);
+  await expect(viewer().getByRole('link', { name: 'one' }).first()).toBeVisible();
+  await expect(page.locator('.tab--active:not(.tab--home)')).toContainText('notes/');
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await node('Folder').click();
+  await expect(viewer().getByRole('link', { name: 'one' }).first()).toBeVisible();
+  await expect(tabs()).toHaveCount(2);
+});
+
+test('a link works when the page is drawn again while the button is down', async () => {
+  await openFolder();
+  const link = viewer().getByRole('link', { name: 'Text document' });
+  await link.hover();
+  await settle();
+  await page.mouse.down();
+  await viewer().evaluate((element) => { element.scrollTop += 3; });
+  await settle();
+  expect(await page.locator('.markdown-viewer__link-preview').count()).toBe(1);
+  await page.mouse.up();
+  await expect(viewer().locator('h1')).toHaveText('Lifecycle');
+});
+
 test('AC3: a diagram link to a heading in the same document scrolls to it', async () => {
   await openFolder();
   await node('Here').click();
@@ -157,8 +210,7 @@ test('AC3: a diagram link to a heading in the same document scrolls to it', asyn
 
 test('AC4, AC8: links work in the separate tab of a diagram, and dragging follows none', async () => {
   await openFolder();
-  await viewer().locator('.mermaid-diagram').hover();
-  await page.locator('[data-action="open-tab"]').first().click();
+  await openDiagramInTab();
   const link = (name: string) => page.locator('.diagram-tab-view svg a').filter({ hasText: name });
   await expect(link('Stage')).toBeVisible();
   await expect(tabs()).toHaveCount(2);
@@ -182,8 +234,7 @@ test('AC4, AC8: links work in the separate tab of a diagram, and dragging follow
 
 test('AC4, AC5: a heading and an external link work in the separate tab of a diagram', async () => {
   await openFolder();
-  await viewer().locator('.mermaid-diagram').hover();
-  await page.locator('[data-action="open-tab"]').first().click();
+  await openDiagramInTab();
   await settle();
   const link = (name: string) => page.locator('.diagram-tab-view svg a').filter({ hasText: name });
   await link('Web').click();
@@ -194,6 +245,14 @@ test('AC4, AC5: a heading and an external link work in the separate tab of a dia
   await expect(viewer().locator('h1')).toHaveText('Readme');
   await expectAtTop('Below');
   await expect(tabs()).toHaveCount(2);
+
+  // A folder opens beside the diagram as well
+  await tabs().last().click();
+  await link('Folder').click();
+  await expect(tabs()).toHaveCount(3);
+  await expect(viewer().getByRole('link', { name: 'one' }).first()).toBeVisible();
+  await tabs().nth(1).click();
+  await expect(link('Folder')).toBeVisible();
 });
 
 test('AC5: an external link opens in the browser after a question', async () => {
@@ -245,6 +304,19 @@ test('AC6: "Don\'t ask again" holds after a restart, until the setting is turned
   await node('Web').click();
   await expect(question()).toBeVisible();
   expect(await openedInBrowser()).toHaveLength(1);
+});
+
+test('AC6: "Don\'t ask again" saves only that choice', async () => {
+  const file = path.join(root, 'user-data', 'settings.json');
+  await openFolder();
+  // Saved by another window after this one read the settings
+  write(file, JSON.stringify({ settings: { appearance: { contentFontSize: 23 } } }));
+  await node('Web').click();
+  await question().getByLabel("Don't ask again").check();
+  await question().getByRole('button', { name: 'Open', exact: true }).click();
+  const stored = () => JSON.parse(fs.readFileSync(file, 'utf-8')).settings;
+  await expect.poll(() => stored().behavior?.confirmExternalLinks).toBe(false);
+  expect(stored().appearance.contentFontSize).toBe(23);
 });
 
 test('AC7: nothing in a document makes the window show another page or open a window', async () => {

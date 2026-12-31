@@ -6,7 +6,7 @@
  */
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { listenForLinks } from '../services/follow-link';
+import { listenForLinks, openInNewTab } from '../services/follow-link';
 import { useTabsStore } from '../stores/tabs';
 import './DiagramTabView.css';
 
@@ -46,15 +46,11 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
   // Issue #36: links open in a new tab, so that the diagram stays open
   useEffect(() => {
     if (!contentRef.current) return;
-    const openInNewTab = (filePath: string, fragment: string | null) => {
-      window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath, fragment, folderId } }));
-    };
     return listenForLinks(contentRef.current, {
       documentPath,
       documentTitle: () => documentPath?.split(/[/\\]/).pop() ?? 'Previous Page',
-      showHeading: (fragment) => documentPath && openInNewTab(documentPath, fragment),
-      openDocument: openInNewTab,
-      openInNewTab,
+      showHeading: (fragment) => documentPath && openInNewTab(documentPath, fragment, folderId),
+      folderId,
     }, setHoveredLink);
   }, [documentPath, folderId]);
 

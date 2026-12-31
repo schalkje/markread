@@ -25,11 +25,7 @@ export const ExternalLinkPrompt: React.FC = () => {
   const handleOpen = () => {
     setUrl(null);
     void openInBrowser(url);
-    if (dontAskAgain) {
-      const { updateBehavior, saveSettings } = useSettingsStore.getState();
-      updateBehavior({ confirmExternalLinks: false });
-      void saveSettings();
-    }
+    if (dontAskAgain) void useSettingsStore.getState().saveBehavior({ confirmExternalLinks: false });
   };
 
   return (

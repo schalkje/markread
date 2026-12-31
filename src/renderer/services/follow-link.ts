@@ -25,10 +25,13 @@ export interface LinkSource {
   documentTitle: () => string;
   /** Show a heading of the document itself, or its top for null */
   showHeading: (fragment: string | null) => void;
-  /** Open a document in the tab the link is in */
-  openDocument: (filePath: string, fragment: string | null) => void;
-  /** Open a document in a new tab */
-  openInNewTab: (filePath: string, fragment: string | null) => void;
+  /**
+   * Open a document in the tab the link is in. Without it everything opens in a new tab, so that
+   * what the tab shows stays open.
+   */
+  openDocument?: (filePath: string, fragment: string | null) => void;
+  /** The open folder for new tabs; undefined is the active one */
+  folderId?: string | null;
 }
 
 type Destination = 'here' | 'new-tab' | 'new-window';
@@ -38,7 +41,10 @@ function findLink(target: EventTarget | null): { href: string; newTab: boolean }
   const element = target instanceof Element ? target.closest('a') : null;
   const href = element?.getAttribute('href') ?? element?.getAttribute('xlink:href');
   if (!element || !href) return null;
-  return { href, newTab: element instanceof SVGElement && element.getAttribute('target') === '_blank' };
+  // Class and state diagrams get `_blank` from Mermaid itself, so only a flowchart tells what the
+  // author asked for
+  const inFlowchart = !!element.closest('svg[aria-roledescription^="flowchart"]');
+  return { href, newTab: inFlowchart && element.getAttribute('target') === '_blank' };
 }
 
 /** Open an external link in the browser, after a question unless the reader turned that off */
@@ -59,7 +65,7 @@ export async function openInBrowser(url: string): Promise<void> {
   }
 }
 
-async function showFolder(directoryPath: string, documentTitle: string): Promise<void> {
+async function showFolder(directoryPath: string, newTab: boolean, source: LinkSource): Promise<void> {
   const listing = await window.electronAPI.file.getDirectoryListing({ directoryPath });
   if (!listing?.success || !listing.items) return;
 
@@ -72,13 +78,23 @@ async function showFolder(directoryPath: string, documentTitle: string): Promise
       title: item.title,
       isDirectory: !!item.isDirectory,
     })),
-    backLinkTitle: documentTitle,
+    backLinkTitle: source.documentTitle(),
   });
 
   // The name of a file that does not exist makes links in the listing start from the folder
   window.dispatchEvent(new CustomEvent('show-directory-listing', {
-    detail: { directoryPath, content, virtualPath: `${directoryPath}/[Directory Index]` },
+    detail: {
+      directoryPath,
+      content,
+      virtualPath: `${directoryPath}/[Directory Index]`,
+      newTab,
+      folderId: source.folderId,
+    },
   }));
+}
+
+export function openInNewTab(filePath: string, fragment: string | null, folderId?: string | null): void {
+  window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath, fragment, folderId } }));
 }
 
 async function followLink(href: string, destination: Destination, source: LinkSource): Promise<void> {
@@ -104,21 +120,24 @@ async function followLink(href: string, destination: Destination, source: LinkSo
   }
 
   const filePath: string = result.absolutePath;
-  if (result.isDirectory) return showFolder(filePath, source.documentTitle());
-  // The path is that of the README in the folder
-  if (asFolder) return showFolder(filePath.split(/[/\\]/).slice(0, -1).join('\\'), source.documentTitle());
+  const newTab = destination === 'new-tab' || (destination === 'here' && !source.openDocument);
+  if (result.isDirectory || asFolder) {
+    // With a README in the folder, the path is that of the README
+    const directoryPath = result.isDirectory ? filePath : filePath.split(/[/\\]/).slice(0, -1).join('\\');
+    return showFolder(directoryPath, newTab || !source.openDocument, source);
+  }
 
   if (destination === 'new-window') {
     window.dispatchEvent(new CustomEvent('open-file-in-new-window', {
       detail: { filePath, fragment: target.fragment },
     }));
-  } else if (destination === 'new-tab') {
-    source.openInNewTab(filePath, target.fragment);
+  } else if (newTab) {
+    openInNewTab(filePath, target.fragment, source.folderId);
   } else if (isSameFilePath(filePath, source.documentPath)) {
     // Issue #29: a link to the page itself does not load it again
     source.showHeading(target.fragment);
   } else {
-    source.openDocument(filePath, target.fragment);
+    source.openDocument?.(filePath, target.fragment);
   }
 }
 
@@ -131,7 +150,8 @@ export function listenForLinks(
   source: LinkSource,
   onHover: (address: string | null) => void
 ): () => void {
-  let pressedAt = { x: 0, y: 0 };
+  // Null when the press was not seen, for example because the page was drawn again after it
+  let pressedAt: { x: number; y: number } | null = null;
 
   const handleMouseOver = (e: MouseEvent) => {
     const link = findLink(e.target);
@@ -151,8 +171,10 @@ export function listenForLinks(
     e.preventDefault();
 
     // `detail` is 0 for a click with the keyboard
-    const distance = Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y);
-    if (e.detail > 0 && distance > DRAG_DISTANCE) return;
+    const dragged = pressedAt && e.detail > 0
+      && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > DRAG_DISTANCE;
+    pressedAt = null;
+    if (dragged) return;
 
     const newTab = link.newTab || e.ctrlKey || e.metaKey || e.button === 1;
     const destination = e.shiftKey ? 'new-window' : newTab ? 'new-tab' : 'here';
