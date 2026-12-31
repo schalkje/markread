@@ -3218,7 +3218,9 @@ const AppLayout: React.FC = () => {
     setShowHome(false);
     setError(null);
     if (!contentCacheRef.current.has(tab.filePath)) {
-      // Its file was not loaded, for example after an error: a changed tab makes it load again
+      // Its file was not loaded, for example after an error. Do not show the text of another
+      // document in the meantime; a changed tab makes its own file load again.
+      setCurrentContent('');
       useTabsStore.getState().invalidateTabCache(tab.id);
     }
     try {

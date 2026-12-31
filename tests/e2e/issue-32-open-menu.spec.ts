@@ -447,8 +447,11 @@ test('AC6: a tab whose file could not be loaded never shows another document', a
   await expect(tabs()).toHaveCount(2);
   await expect(activeTab()).toContainText('other');
 
+  await mainAnswers('file:read', 'filePath', other, { delayMs: 3000 });
   await fileMenu('Open Folder');
-  await page.waitForTimeout(1000);
+  await expect(page.getByText('EBUSY')).toHaveCount(0);
+  await page.waitForTimeout(1000); // The file is still being read
+  await expect(page.locator('.markdown-viewer h1', { hasText: 'Readme B' })).toHaveCount(0);
   await expect(page.getByText('EBUSY')).toBeVisible();
 
   await mainAnswersAsUsual();
