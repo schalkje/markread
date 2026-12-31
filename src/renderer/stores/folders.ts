@@ -4,6 +4,7 @@
  */
 
 import { create } from 'zustand';
+import { isSameFilePath } from '@shared/utils/link-fragments';
 import type { Folder, FileTreeState, RecentItem, PanelLayout } from '@shared/types/entities';
 import {
   generateRepoFolderId,
@@ -47,7 +48,8 @@ export const useFoldersStore = create<FoldersState>((set, get) => ({
 
   addFolder: (folder) => {
     const { folders } = get();
-    const existing = folders.find((f) => f.path === folder.path);
+    const existing = folders.find((f) =>
+      f.type === folder.type && (f.type === 'local' ? isSameFilePath(f.path, folder.path) : f.path === folder.path));
 
     if (existing) {
       set({ activeFolderId: existing.id });

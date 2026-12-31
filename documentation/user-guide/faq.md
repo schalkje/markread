@@ -142,7 +142,7 @@ See [Markdown Features](../markdown-features/) for complete showcase.
 ### How do I open a folder?
 
 ```
-Method 1: Ctrl+O → Select folder
+Method 1: Ctrl+Shift+O → Select folder
 Method 2: Command line: markread "C:\path\to\folder"
 Method 3: Drag folder onto MarkRead.exe
 Method 4: Right-click folder → "Open with MarkRead"

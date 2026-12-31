@@ -134,7 +134,6 @@ export const TitleBarLeft: React.FC<TitleBarLeftProps> = ({ onToggleSidebar }) =
       label: 'Open File',
       shortcut: 'Ctrl+O',
       action: () => {
-        window.electronAPI?.on('menu:open-file', () => {});
         window.dispatchEvent(new CustomEvent('menu:open-file'));
       },
     },
@@ -142,7 +141,6 @@ export const TitleBarLeft: React.FC<TitleBarLeftProps> = ({ onToggleSidebar }) =
       label: 'Open Folder',
       shortcut: 'Ctrl+Shift+O',
       action: () => {
-        window.electronAPI?.on('menu:open-folder', () => {});
         window.dispatchEvent(new CustomEvent('menu:open-folder'));
       },
     },

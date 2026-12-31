@@ -6,7 +6,7 @@ import { Toast } from './common/Toast';
 import { ConfirmDialog } from './common/ConfirmDialog';
 import { useRecentsFavorites } from '../hooks/useRecentsFavorites';
 import { useGitRepo } from '../hooks/useGitRepo';
-import { useFoldersStore } from '../stores/folders';
+import { createLocalFolder } from '../services/open-dialogs';
 import type { RecentItem, Favorite } from '@shared/types/recents-favorites';
 import { ItemType } from '@shared/types/recents-favorites';
 import type { Folder } from '@shared/types/entities';
@@ -15,16 +15,19 @@ import './Home.css';
 import './home/styles.css';
 
 interface HomeProps {
+  /** Lets the user choose a file and opens it */
+  onOpenFile: () => Promise<void>;
+  /** Lets the user choose a folder and opens it */
+  onOpenFolder: () => Promise<void>;
   onFileOpened: (filePath: string, content: string) => void;
-  onFolderOpened: (folderPath: string) => void;
+  onFolderOpened: (folder: Folder) => void;
   onConnectRepository?: () => void;
   onRepositoryConnected?: (response: ConnectRepositoryResponse) => void;
 }
 
-export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConnectRepository, onRepositoryConnected }) => {
+export const Home: React.FC<HomeProps> = ({ onOpenFile, onOpenFolder, onFileOpened, onFolderOpened, onConnectRepository, onRepositoryConnected }) => {
   const { recents, favorites, removeRecent, removeFavorite, addFavorite, addRecent, loading, loadAll } = useRecentsFavorites();
   const { connectRepository } = useGitRepo();
-  const { addFolder } = useFoldersStore();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     show: boolean;
@@ -92,7 +95,6 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
       } else if (item.type === 'folder') {
         // Open folder by replicating FolderOpener logic
         const folderPath = item.path;
-        const folderName = folderPath.split(/[\\/]/).pop() || 'Untitled';
 
         // First, check if the folder exists by trying to watch it
         console.log('[Home] Starting folder watch setup for:', folderPath);
@@ -112,40 +114,7 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
         console.log(`[Home] Started watching folder: ${folderPath} (ID: ${watchResult.watcherId})`);
 
         // Create folder object only after confirming folder exists
-        const newFolder: Folder = {
-          id: `folder-${Date.now()}`,
-          path: folderPath,
-          displayName: folderName,
-          type: 'local',
-          fileTreeState: {
-            expandedDirectories: new Set<string>(),
-            scrollPosition: 0,
-            selectedPath: null,
-          },
-          activeFolderId: null,
-          tabCollection: [],
-          activeTabId: null,
-          recentFiles: [],
-          splitLayout: {
-            rootPane: {
-              id: 'pane-root',
-              tabs: [],
-              activeTabId: null,
-              orientation: 'vertical',
-              sizeRatio: 1.0,
-              splitChildren: null,
-            },
-            layoutType: 'single',
-          },
-          createdAt: Date.now(),
-          lastAccessedAt: Date.now(),
-        };
-
-        // Add folder to store
-        addFolder(newFolder);
-
-        // Call parent handler to open first file
-        onFolderOpened(folderPath);
+        onFolderOpened(createLocalFolder(folderPath));
       } else if (item.type === 'repo') {
         // Extract URL and branch from path (format: url#branch)
         const [repoUrl, branchFromPath] = item.path.split('#');
@@ -275,32 +244,6 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
     }
   };
 
-  const handleFileOpened = async (filePath: string, content: string) => {
-    // Add to recents
-    const fileName = filePath.split(/[\\/]/).pop() || filePath;
-    await addRecent({
-      path: filePath,
-      type: ItemType.FILE,
-      displayName: fileName
-    });
-
-    // Call parent handler
-    onFileOpened(filePath, content);
-  };
-
-  const handleFolderOpened = async (folderPath: string) => {
-    // Add to recents
-    const folderName = folderPath.split(/[\\/]/).pop() || folderPath;
-    await addRecent({
-      path: folderPath,
-      type: ItemType.FOLDER,
-      displayName: folderName
-    });
-
-    // Call parent handler
-    onFolderOpened(folderPath);
-  };
-
   return (
     <div className="welcome">
       <h1>Welcome to MarkRead</h1>
@@ -332,7 +275,7 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
       <div className="recents-favorites-container">
         {/* Files Column */}
         <CategoryList
-          openerButton={<FileOpener onFileOpened={handleFileOpened} />}
+          openerButton={<FileOpener onOpen={onOpenFile} />}
           favorites={favorites.file || []}
           recents={recents.file || []}
           onItemClick={handleItemClick}
@@ -343,7 +286,7 @@ export const Home: React.FC<HomeProps> = ({ onFileOpened, onFolderOpened, onConn
 
         {/* Folders Column */}
         <CategoryList
-          openerButton={<FolderOpener onFolderOpened={handleFolderOpened} />}
+          openerButton={<FolderOpener onOpen={onOpenFolder} />}
           favorites={favorites.folder || []}
           recents={recents.folder || []}
           onItemClick={handleItemClick}

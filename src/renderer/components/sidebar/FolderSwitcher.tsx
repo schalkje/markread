@@ -13,7 +13,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useFoldersStore } from '../../stores/folders';
 import { useTabsStore } from '../../stores/tabs';
-import type { Folder } from '@shared/types/entities';
 import { groupFoldersByRepository } from '@shared/utils/repository-utils';
 import './FolderSwitcher.css';
 
@@ -22,8 +21,8 @@ export interface FolderSwitcherProps {
   onFolderChange?: (folderId: string) => void;
   /** Callback when folder is closed */
   onFolderClose?: (folderId: string) => void;
-  /** Callback when a new folder is opened */
-  onFolderOpened?: (folderPath: string) => void;
+  /** Lets the user choose a folder and opens it */
+  onOpenFolder?: () => Promise<void>;
 }
 
 /**
@@ -32,13 +31,12 @@ export interface FolderSwitcherProps {
 export const FolderSwitcher: React.FC<FolderSwitcherProps> = ({
   onFolderChange,
   onFolderClose,
-  onFolderOpened,
+  onOpenFolder,
 }) => {
   const folders = useFoldersStore((state) => state.folders);
   const activeFolderId = useFoldersStore((state) => state.activeFolderId);
   const setActiveFolder = useFoldersStore((state) => state.setActiveFolder);
   const removeFolder = useFoldersStore((state) => state.removeFolder);
-  const addFolder = useFoldersStore((state) => state.addFolder);
   const openRepositoryBranch = useFoldersStore((state) => state.openRepositoryBranch);
 
   // T063h: Get active tab to check if it's a direct file
@@ -157,73 +155,10 @@ export const FolderSwitcher: React.FC<FolderSwitcherProps> = ({
     }
   };
 
-  // T098: Handle opening a new folder
-  const handleOpenFolder = async () => {
+  // T098: Open a folder, in the same way as the menu (issue #32)
+  const handleOpenFolder = () => {
     setIsOpen(false);
-
-    try {
-      const result = await window.electronAPI?.file?.openFolderDialog({});
-
-      if (!result?.success || !result.folderPath) {
-        // User cancelled or error occurred
-        return;
-      }
-
-      const folderPath = result.folderPath;
-      const folderName = folderPath.split(/[\\/]/).pop() || 'Untitled';
-
-      const newFolder: Folder = {
-        id: `folder-${Date.now()}`,
-        path: folderPath,
-        displayName: folderName,
-        type: 'local',
-        fileTreeState: {
-          expandedDirectories: new Set<string>(),
-          scrollPosition: 0,
-          selectedPath: null,
-        },
-        activeFolderId: null,
-        tabCollection: [],
-        activeTabId: null,
-        recentFiles: [],
-        splitLayout: {
-          rootPane: {
-            id: crypto.randomUUID(),
-            tabs: [],
-            activeTabId: null,
-            orientation: 'vertical',
-            sizeRatio: 1.0,
-            splitChildren: null,
-          },
-          layoutType: 'single',
-        },
-        createdAt: Date.now(),
-        lastAccessedAt: Date.now(),
-      };
-
-      addFolder(newFolder);
-
-      // Notify AppLayout that a folder was opened (so it can create the first tab)
-      onFolderOpened?.(folderPath);
-
-      // T108: Start watching the folder for file changes
-      try {
-        const watchResult = await window.electronAPI?.file?.watchFolder({
-          folderPath,
-          filePatterns: ['**/*.md', '**/*.markdown'],
-          ignorePatterns: ['**/node_modules/**', '**/.git/**'],
-          debounceMs: 300,
-        });
-
-        if (watchResult?.success && watchResult.watcherId) {
-          console.log(`Started watching folder: ${folderPath} (ID: ${watchResult.watcherId})`);
-        }
-      } catch (err) {
-        console.error('Failed to start watching folder:', err);
-      }
-    } catch (err) {
-      console.error('Error opening folder:', err);
-    }
+    void onOpenFolder?.();
   };
 
   if (folders.length === 0) {

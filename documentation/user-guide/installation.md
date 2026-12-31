@@ -150,7 +150,7 @@ See the [Build Process](../developer/build-process.md) documentation for detaile
 
 1. Launch MarkRead from Start Menu or Desktop
 2. You should see the welcome screen
-3. Press `Ctrl+O` to open a folder
+3. Press `Ctrl+Shift+O` to open a folder
 4. Navigate to any folder with Markdown files
 5. Verify the content renders correctly
 
