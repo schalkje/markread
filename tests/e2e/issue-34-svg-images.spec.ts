@@ -1,0 +1,491 @@
+/**
+ * Issue #34: links in SVG images, and buttons on every image.
+ *
+ * Needs a build (`npm run build`). The tests do not depend on each other and can run side by side
+ * (`--workers=2 --fully-parallel`). With EVIDENCE=1 they also write the screenshots.
+ */
+
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/34');
+const PICTURE = path.join(__dirname, '../../docs/evidence/36/question.png'); // 1280 by 800
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+const FILLER = 'Some text.\n\n'.repeat(60);
+
+// The colours come from a style, which a page of text would lose
+const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="600" height="200" viewBox="0 0 600 200">
+<style>.box { fill: #bfdbfe; stroke: #1d4ed8; stroke-width: 2px } text { font: 20px sans-serif }</style>
+<a href="../docs/C%23%20notes.md#two"><rect class="box" x="10" y="10" width="170" height="80"/><text x="40" y="55">Notes</text></a>
+<a xlink:href="other.svg"><rect class="box" x="210" y="10" width="170" height="80"/><text x="240" y="55">Other</text></a>
+<a href="https://example.com/a?b=1"><rect class="box" x="410" y="10" width="170" height="80"/><text x="440" y="55">Web</text></a>
+<rect class="box" x="10" y="110" width="570" height="80"/>
+</svg>`;
+const NOTES = { x: 95, y: 50 };
+const OTHER = { x: 295, y: 50 };
+const WEB = { x: 495, y: 50 };
+const NO_LINK = { x: 300, y: 150 };
+
+const README = `# Readme
+
+![A drawing](images/drawing.svg)
+
+[The drawing](images/drawing.svg)
+
+${FILLER}`;
+
+let root: string;
+let docs: string;
+let electronApp: ElectronApplication;
+let page: Page;
+
+function write(file: string, content: string | Buffer): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+const viewer = (): Locator => page.locator('.markdown-viewer__buffer--active');
+const tabs = (): Locator => page.locator('.tab-bar__tabs .tab:not(.tab--home)');
+const image = (alt: string): Locator => viewer().getByAltText(alt, { exact: true });
+const button = (action: string): Locator => page.locator(`.image-overlay [data-action="${action}"]`);
+const preview = (): Locator => page.locator('.markdown-viewer__link-preview');
+const tabImage = (): Locator => page.locator('.diagram-tab-view img');
+const toast = (): Locator => page.getByRole('alert');
+
+/** Something that must not happen: give it time, and then look once */
+const settle = () => page.waitForTimeout(700);
+
+/** Open the folder; `document` takes the place of the README */
+async function openFolder(document = README): Promise<void> {
+  write(path.join(docs, 'README.md'), document);
+  await page.locator('.folder-opener__button').click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+}
+
+/** The mouse goes to a place in the picture, which is given in its own coordinates */
+async function moveTo(picture: Locator, place: { x: number; y: number }): Promise<void> {
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeTruthy();
+  await picture.scrollIntoViewIfNeeded();
+  const box = (await picture.boundingBox())!;
+  const natural = await picture.evaluate((img: HTMLImageElement) => ({ width: img.naturalWidth, height: img.naturalHeight }));
+  const to = { x: box.x + (place.x / natural.width) * box.width, y: box.y + (place.y / natural.height) * box.height };
+  await page.mouse.move(to.x - 3, to.y);
+  await expect(page.locator('.image-overlay').or(page.locator('.diagram-tab-view')), String(picture)).toBeAttached();
+  await settle();
+  await page.mouse.move(to.x, to.y);
+}
+
+async function click(options?: { button?: 'middle'; key?: string }): Promise<void> {
+  if (options?.key) await page.keyboard.down(options.key);
+  await page.mouse.down({ button: options?.button });
+  await page.mouse.up({ button: options?.button });
+  if (options?.key) await page.keyboard.up(options.key);
+}
+
+async function expectAtTop(heading: string): Promise<void> {
+  await expect.poll(async () => {
+    const box = await viewer().getByRole('heading', { name: heading, exact: true }).boundingBox();
+    const area = await viewer().boundingBox();
+    return box && area ? Math.abs(box.y - area.y) : Infinity;
+  }).toBeLessThan(60);
+}
+
+const openedInBrowser = () => electronApp.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+const requests = () => electronApp.evaluate(() => (globalThis as unknown as { requests: string[] }).requests);
+/** The next save dialog gives this file, or is cancelled for null. Gives what the dialog was asked. */
+const saveTo = (file: string | null) => electronApp.evaluate(({ dialog }, filePath) => {
+  dialog.showSaveDialog = (async (_window: unknown, options: unknown) => {
+    (globalThis as any).asked = options;
+    return filePath ? { canceled: false, filePath } : { canceled: true, filePath: '' };
+  }) as unknown as typeof dialog.showSaveDialog;
+}, file);
+const asked = () => electronApp.evaluate(() => (globalThis as any).asked);
+
+/** The colour on the screen at a place in the picture */
+async function colourAt(picture: Locator, place: { x: number; y: number }): Promise<number[]> {
+  const box = (await picture.boundingBox())!;
+  const natural = await picture.evaluate((img: HTMLImageElement) => ({ width: img.naturalWidth, height: img.naturalHeight }));
+  const shot = await page.screenshot({
+    clip: {
+      x: box.x + (place.x / natural.width) * box.width, y: box.y + (place.y / natural.height) * box.height, width: 1, height: 1,
+    },
+  });
+  return electronApp.evaluate(({ nativeImage }, base64) => {
+    const [b, g, r] = nativeImage.createFromBuffer(Buffer.from(base64, 'base64')).toBitmap();
+    return [r, g, b];
+  }, shot.toString('base64'));
+}
+
+async function screenshot(name: string): Promise<void> {
+  if (!process.env.EVIDENCE) return;
+  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, name) });
+}
+
+test.beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-34-'));
+  docs = path.join(root, 'My Docs');
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING);
+  write(path.join(docs, 'images', 'other.svg'), DRAWING.replace('#bfdbfe', '#bbf7d0'));
+  write(path.join(docs, 'images', 'picture 1.png'), fs.readFileSync(PICTURE));
+  write(path.join(docs, 'docs', 'C# notes.md'), `# Sharp\n\n${FILLER}\n## Two\n\n${FILLER}`);
+
+  electronApp = await electron.launch({
+    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
+    timeout: 60000,
+  });
+  page = await electronApp.firstWindow();
+  await page.waitForLoadState('domcontentloaded');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Playwright can lose its connection to the main process while the application starts
+  await expect(() => electronApp.evaluate(({ dialog, session, shell }, { folder, picture }) => {
+    const state = globalThis as any;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+    state.opened = [];
+    shell.openExternal = async (url) => { state.opened.push(url); };
+    if (state.requests) return;
+    state.requests = [];
+    // The web: one picture, and a list of what is asked for
+    session.defaultSession.protocol.handle('https', (request) => {
+      state.requests.push(request.url);
+      return new Response(Buffer.from(picture, 'base64'), { headers: { 'content-type': 'image/png' } });
+    });
+  }, { folder: docs, picture: fs.readFileSync(PICTURE).toString('base64') })).toPass({ timeout: 10000 });
+});
+
+test.afterEach(async () => {
+  await electronApp?.close();
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+});
+
+test('AC1: the address of a link in an SVG shows while the mouse is over it', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NOTES);
+  await expect(preview()).toContainText('../docs/C# notes.md#two');
+  await moveTo(image('A drawing'), OTHER);
+  await expect(preview()).toContainText('other.svg');
+  await moveTo(image('A drawing'), NO_LINK);
+  await expect(preview()).toHaveCount(0);
+  await click();
+  await settle();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+});
+
+test('AC2: a click opens the document at its heading, from the folder of the SVG', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NOTES);
+  await click();
+  await expect(viewer().locator('h1')).toHaveText('Sharp');
+  await expectAtTop('Two');
+  await expect(tabs()).toHaveCount(1);
+});
+
+for (const [how, options] of [['Ctrl', { key: 'Control' }], ['the middle button', { button: 'middle' }]] as const) {
+  test(`AC2: a click with ${how} opens a new tab`, async () => {
+    await openFolder();
+    await moveTo(image('A drawing'), NOTES);
+    await click(options);
+    await expect(tabs()).toHaveCount(2);
+    await expect(viewer().locator('h1')).toHaveText('Sharp');
+    await expectAtTop('Two');
+  });
+}
+
+test('AC2: an external link asks first', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), WEB);
+  await click();
+  await expect(page.getByRole('alertdialog')).toContainText('https://example.com/a?b=1');
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect.poll(openedInBrowser).toEqual(['https://example.com/a?b=1']);
+});
+
+test('AC2: links are in the right place after scrolling, zooming and in a small size', async () => {
+  await openFolder(`# Readme\n\n${FILLER}\n<img src="images/drawing.svg" alt="Small" width="300">\n\n${FILLER}`);
+  await moveTo(image('Small'), OTHER);
+  await expect(preview()).toContainText('other.svg');
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await settle();
+  await moveTo(image('Small'), WEB);
+  await expect(preview()).toContainText('example.com');
+  await moveTo(image('Small'), NOTES);
+  await expect(preview()).toContainText('notes.md');
+});
+
+test('AC3: images of every kind have the buttons, and a diagram keeps its own', async () => {
+  for (const name of ['a.jpg', 'a.gif', 'a.webp']) write(path.join(docs, name), GIF); // The content decides what it is
+  await openFolder(`# Readme
+
+![A drawing](images/drawing.svg)
+
+<img src="images/picture 1.png" alt="png" width="300">
+
+<img src="a.jpg" alt="jpg" width="200" height="100"> <img src="a.gif" alt="gif" width="200" height="100">
+
+<img src="a.webp" alt="webp" width="200" height="100"> <img src="https://web.test/a" alt="web" width="300">
+
+\`\`\`mermaid
+flowchart LR
+  Start --> End
+\`\`\`
+`);
+  for (const alt of ['A drawing', 'png', 'jpg', 'gif', 'webp', 'web']) {
+    await moveTo(image(alt), await image(alt).evaluate((img: HTMLImageElement) => ({ x: img.naturalWidth / 2, y: img.naturalHeight * 0.75 })));
+    await expect(button('copy-png'), alt).toBeVisible();
+    await expect(button('download')).toBeVisible();
+    await expect(button('open-tab')).toBeVisible();
+    await expect(button('copy-code')).toHaveCount(0);
+    if (alt === 'A drawing') await screenshot('buttons.png');
+  }
+  await viewer().locator('.mermaid-diagram').hover();
+  await expect(viewer().locator('.mermaid-diagram [data-action="copy-code"]')).toBeVisible();
+  await expect(page.locator('.image-overlay')).toHaveCount(0);
+});
+
+test('AC4: an image is copied in its own size, and an SVG as it looks', async () => {
+  await openFolder('# Readme\n\n![A drawing](images/drawing.svg)\n\n<img src="images/picture 1.png" alt="png" width="300">\n');
+  const copied = () => electronApp.evaluate(({ clipboard }) => {
+    const picture = clipboard.readImage();
+    const { width, height } = picture.getSize();
+    const at = (x: number, y: number) => {
+      const i = (y * width + x) * 4;
+      const [b, g, r] = picture.toBitmap().subarray(i, i + 3);
+      return [r, g, b];
+    };
+    return { width, height, colour: width === 1200 ? at(60, 60) : null, empty: width === 1200 ? at(400, 100) : null };
+  });
+  await electronApp.evaluate(({ clipboard }) => clipboard.clear());
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('copy-png').click();
+  await expect(toast()).toContainText('Copied as PNG');
+  expect(await copied()).toEqual({ width: 1200, height: 400, colour: [191, 219, 254], empty: [255, 255, 255] });
+
+  await moveTo(image('png'), { x: 640, y: 700 });
+  await button('copy-png').click();
+  await expect.poll(async () => (await copied()).width).toBe(1280);
+});
+
+test('AC4: Save writes the original file, and an SVG as a picture when asked', async () => {
+  await openFolder('# Readme\n\n![A drawing](images/drawing.svg)\n\n<img src="images/picture 1.png" alt="png" width="300">\n\n<img src="https://web.test/photo" alt="web" width="300">\n');
+  const out = path.join(root, 'saved');
+  fs.mkdirSync(out);
+
+  await moveTo(image('png'), { x: 640, y: 700 });
+  await saveTo(path.join(out, 'a.png'));
+  await button('download').click();
+  await expect(toast()).toContainText('Image saved');
+  expect(await asked()).toMatchObject({ defaultPath: 'picture 1.png', filters: [{ extensions: ['png'] }] });
+  expect(fs.readFileSync(path.join(out, 'a.png')).equals(fs.readFileSync(PICTURE))).toBe(true);
+
+  await moveTo(image('A drawing'), NO_LINK);
+  await saveTo(path.join(out, 'a.svg'));
+  await button('download').click();
+  await expect.poll(() => fs.existsSync(path.join(out, 'a.svg'))).toBe(true);
+  expect(await asked()).toMatchObject({ defaultPath: 'drawing.svg', filters: [{ extensions: ['svg'] }, { extensions: ['png'] }] });
+  expect(fs.readFileSync(path.join(out, 'a.svg'), 'utf-8')).toBe(DRAWING);
+
+  await saveTo(path.join(out, 'b.png'));
+  await button('download').click();
+  await expect.poll(() => fs.existsSync(path.join(out, 'b.png'))).toBe(true);
+  expect([...fs.readFileSync(path.join(out, 'b.png')).subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+  await moveTo(image('web'), { x: 640, y: 700 });
+  await saveTo(path.join(out, 'web.png'));
+  await button('download').click();
+  await expect.poll(() => fs.existsSync(path.join(out, 'web.png'))).toBe(true);
+  expect(await asked()).toMatchObject({ defaultPath: 'photo.png' });
+  expect(fs.readFileSync(path.join(out, 'web.png')).equals(fs.readFileSync(PICTURE))).toBe(true);
+});
+
+test('AC4: a file that is gone gives a message, and cancelling gives none', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NO_LINK);
+  await saveTo(null);
+  await button('download').click();
+  await settle();
+  expect(await toast().count()).toBe(0);
+  fs.rmSync(path.join(docs, 'images', 'drawing.svg'));
+  await button('download').click();
+  await expect(toast()).toContainText('ENOENT');
+});
+
+test('AC5: an SVG in its own tab can be zoomed and dragged, and its links open beside it', async () => {
+  await openFolder();
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('open-tab').click();
+  await expect(tabImage()).toBeVisible();
+  await expect(tabs()).toHaveCount(2);
+  await expect(page.locator('.tab--active')).toContainText('drawing.svg');
+  await moveTo(tabImage(), NOTES);
+  await expect(preview()).toContainText('notes.md');
+
+  // Dragging from a link moves the drawing, and follows nothing
+  const before = (await tabImage().boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(700, 400, { steps: 5 });
+  await page.mouse.up();
+  await settle();
+  const after = (await tabImage().boundingBox())!;
+  expect(Math.abs(after.x - before.x) + Math.abs(after.y - before.y)).toBeGreaterThan(20);
+  await expect(tabs()).toHaveCount(2);
+
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, 100);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await tabImage().boundingBox())!.width).toBeLessThan(before.width);
+
+  await moveTo(tabImage(), NOTES);
+  await click();
+  await expect(tabs()).toHaveCount(3);
+  await expect(viewer().locator('h1')).toHaveText('Sharp');
+  await expectAtTop('Two');
+});
+
+test('AC5: a picture opens in its own tab, once', async () => {
+  await openFolder('# Readme\n\n![png](<images/picture 1.png>)\n\n<img src="https://web.test/photo.png" alt="web" width="300">\n');
+  for (const [alt, title, count] of [['png', 'picture 1.png', 2], ['web', 'photo.png', 3], ['png', 'picture 1.png', 3]] as const) {
+    await moveTo(image(alt), { x: 640, y: 400 });
+    await button('open-tab').click();
+    await expect(tabImage()).toBeVisible();
+    await expect(tabs()).toHaveCount(count);
+    await expect(page.locator('.tab--active')).toContainText(title);
+    await expect.poll(async () => (await tabImage().boundingBox())!.width).toBeLessThanOrEqual(1030); // It fits
+    const box = (await tabImage().boundingBox())!;
+    expect(box.width / box.height).toBeCloseTo(1.6, 1);
+    await tabs().first().click();
+    await expect(viewer().locator('h1')).toHaveText('Readme');
+  }
+});
+
+test('AC6: a link to an SVG file shows the drawing, with its colours and links', async () => {
+  await openFolder(`${README}\n`);
+  await viewer().getByRole('link', { name: 'The drawing' }).click();
+  await expect(tabImage()).toBeVisible();
+  await expect(page.locator('.tab--active')).toContainText('drawing.svg');
+  await settle();
+  expect(await colourAt(tabImage(), { x: 25, y: 25 })).toEqual([191, 219, 254]);
+  await screenshot('opened-svg.png');
+
+  // A link from there to another SVG, which fills the tab as well
+  await moveTo(tabImage(), OTHER);
+  await click();
+  await expect(page.locator('.tab--active')).toContainText('other.svg');
+  await settle();
+  expect(await colourAt(tabImage(), { x: 25, y: 25 })).toEqual([187, 247, 208]);
+  expect((await tabImage().boundingBox())!.width).toBeGreaterThan(900);
+
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+});
+
+test('AC6: an image that is a link opens it, its buttons do not, and its own links go first', async () => {
+  await openFolder('# Readme\n\n[![A drawing](images/drawing.svg)](images/other.svg)\n');
+  await moveTo(image('A drawing'), NO_LINK);
+  await saveTo(null);
+  await button('download').click();
+  await settle();
+  expect(await tabs().count()).toBe(1);
+  await moveTo(image('A drawing'), NO_LINK);
+  await click();
+  await expect(page.locator('.tab--active')).toContainText('other.svg');
+  await tabs().first().click();
+  await moveTo(image('A drawing'), NOTES);
+  await click();
+  await expect(viewer().locator('h1')).toHaveText('Sharp');
+});
+
+test('AC6: a link to an SVG that is not there says so', async () => {
+  await openFolder('# Readme\n\n[Gone](images/gone.svg)\n');
+  await viewer().getByRole('link', { name: 'Gone' }).click();
+  await expect(page.getByText('This image could not be shown')).toBeVisible();
+});
+
+test('AC7: an SVG runs nothing, loads nothing and changes nothing around it', async () => {
+  write(path.join(docs, 'images', 'hostile.svg'), `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+    width="600" height="200" viewBox="0 0 600 200" onload="document.title = 'run'">
+<style>@import "https://evil.test/a.css"; * { cursor: wait }</style>
+<style>:host { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 9999 !important }
+  h1, .tab, button { display: none !important } a { position: fixed; inset: 0 }</style>
+<style>rect { background: \\75rl(https://evil.test/b) } text { font-family: f } @font-face { font-family: f; src: url(https://evil.test/c) }</style>
+<script>document.title = 'run'</script>
+<image href="https://evil.test/d.png" width="10" height="10"/>
+<use href="https://evil.test/e.svg#x"/>
+<foreignObject width="600" height="200"><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://evil.test/f"/><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="document.title = 'run'"/></foreignObject>
+<rect fill="url(https://evil.test/g.svg#x)" filter="url(https://evil.test/h.svg#x)" width="10" height="10"/>
+<a href="javascript:document.title = 'run'"><rect x="10" y="10" width="170" height="80"/></a>
+<a href="file:///C:/Windows/win.ini"><rect x="210" y="10" width="170" height="80"/></a>
+<a href="../docs/C%23%20notes.md"><animate attributeName="href" to="https://evil.test/i"/><rect x="410" y="10" width="170" height="80" onclick="document.title = 'run'"/></a>
+<a href="../docs/C%23%20notes.md"><path d="M -5000 -5000 H 5000 V 5000 H -5000 Z M -100 -100 V 700 H 700 V -100 Z"/></a>
+</svg>`);
+  await openFolder(`# Readme\n\n![Hostile](images/hostile.svg)\n\n[Below](images/other.svg)\n`);
+  const title = await page.title();
+  const heading = await viewer().locator('h1').boundingBox();
+  await moveTo(image('Hostile'), { x: 95, y: 50 });
+  await expect(page.locator('.svg-links')).toBeAttached();
+  await settle();
+
+  expect(await viewer().locator('h1').boundingBox()).toEqual(heading);
+  expect(await page.locator('.svg-links').boundingBox()).toEqual(await image('Hostile').boundingBox());
+  // Nothing of it catches the mouse outside the image
+  const outside = await page.evaluate(() => {
+    const box = document.querySelector('.svg-links')!.getBoundingClientRect();
+    return [[box.left + 20, box.top - 20], [box.left + 20, box.bottom + 5], [box.right + 5, box.top + 20], [5, 5]]
+      .map(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.image-overlay'));
+  });
+  expect(outside).toEqual([false, false, false, false]);
+
+  for (const place of [{ x: 95, y: 50 }, { x: 295, y: 50 }]) {
+    await moveTo(image('Hostile'), place);
+    await click();
+    await settle();
+  }
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  expect(await tabs().count()).toBe(1);
+  expect(await openedInBrowser()).toEqual([]);
+
+  await button('open-tab').click();
+  await expect(tabImage()).toBeVisible();
+  await settle();
+  await expect(tabs().first()).toBeVisible();
+  expect(await requests()).toEqual([]);
+  expect(await page.title()).toBe(title);
+  expect(await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+});
+
+test('AC8: a missing image and a small one have no buttons, and a small SVG still has its links', async () => {
+  write(path.join(docs, 'images', 'dot.png'), DOT);
+  await openFolder(`# Readme
+
+![missing](images/gone.png)
+
+<img src="images/dot.png" alt="icon" width="99" height="99">
+
+<img src="images/drawing.svg" alt="badge" width="150">
+`);
+  for (const alt of ['icon', 'badge']) {
+    await moveTo(image(alt), { x: alt === 'icon' ? 0.5 : NOTES.x, y: alt === 'icon' ? 0.5 : NOTES.y });
+    await settle();
+    expect(await button('open-tab').count(), alt).toBe(0);
+  }
+  await expect(preview()).toContainText('notes.md');
+  await viewer().getByAltText('Image not found').hover();
+  await settle();
+  await settle();
+  expect(await page.locator('.image-overlay').count()).toBe(0);
+});
+
+test('the buttons are not in the document, which is what an export takes', async () => {
+  await openFolder();
+  const html = () => page.locator('.markdown-viewer__buffer--active .markdown-viewer__content').innerHTML();
+  const before = await html();
+  await moveTo(image('A drawing'), NOTES);
+  await expect(button('open-tab')).toBeVisible();
+  expect(await html()).toBe(before);
+  await viewer().locator('h1').hover();
+  await expect(page.locator('.image-overlay')).toHaveCount(0);
+});
