@@ -2684,6 +2684,16 @@ const AppLayout: React.FC = () => {
     };
   }, []);
 
+  /** Give an open tab the text that was just read from its file (issue #32) */
+  const showNewContent = (tab: Tab, content: string) => {
+    if (contentCacheRef.current.get(tab.filePath) !== content) {
+      contentCacheRef.current.set(tab.filePath, content);
+      useTabsStore.getState().invalidateTabCache(tab.id);
+    }
+    setCurrentFile(tab.filePath);
+    setCurrentContent(content);
+  };
+
   /**
    * T039: Handle file opened from FileOpener component
    * Updates current file state and loads content
@@ -2719,6 +2729,7 @@ const AppLayout: React.FC = () => {
       if (fragment) {
         useTabsStore.getState().setPendingFragment(existingTab.id, fragment);
       }
+      showNewContent(existingTab, content);
       setActiveTab(existingTab.id);
       setShowHome(false); // Hide home page and show file viewer
       return;
@@ -2912,14 +2923,11 @@ const AppLayout: React.FC = () => {
   };
 
   /**
-   * T098: Handle folder opened from FolderOpener component
-   * Auto-opens the first markdown file in the folder
+   * Open the first document of a folder that is in the store, for every way to open one.
+   * A failure is shown to the user. A folder that cannot be read is not kept; when only its
+   * first document cannot be read, the folder opens with its overview (issue #32).
    */
-  /**
-   * Open the first document of a folder that is in the store.
-   * Returns what went wrong, or null.
-   */
-  const handleFolderOpened = async (openedPath: string): Promise<string | null> => {
+  const handleFolderOpened = async (openedPath: string): Promise<void> => {
     const { folders, activeFolderId: currentActiveFolderId } = useFoldersStore.getState();
     // The same folder can be written differently, for example in the recent items (issue #32)
     const addedFolder = folders.find(f => isSameFilePath(f.path, openedPath));
@@ -3002,69 +3010,73 @@ const AppLayout: React.FC = () => {
 
           firstFilePath = findFirstMarkdownFile(result.tree);
         }
+        // Read the first file
+        const fileResult = firstFilePath
+          ? await window.electronAPI?.file?.read({ filePath: firstFilePath })
+          : undefined;
+        const unreadable = firstFilePath && !(fileResult?.success && fileResult.content !== undefined)
+          ? firstFilePath.split(/[/\\]/).pop()
+          : undefined;
+        if (unreadable) {
+          setToast({ message: `Cannot open "${unreadable}": ${fileResult?.error ?? 'unknown error'}`, type: 'error' });
+        }
         const { tabs, addTab } = useTabsStore.getState();
 
-        if (firstFilePath) {
-          // Read and open the first file
-          const fileResult = await window.electronAPI?.file?.read({ filePath: firstFilePath });
-          if (!fileResult?.success || fileResult.content === undefined) {
-            problem = `Cannot open ${firstFilePath}: ${fileResult?.error ?? 'unknown error'}`;
-          } else {
-            setCurrentFile(firstFilePath);
-            contentCacheRef.current.set(firstFilePath, fileResult.content);
-            setCurrentContent(fileResult.content);
-            setError(null);
+        if (firstFilePath && !unreadable) {
+          setCurrentFile(firstFilePath);
+          contentCacheRef.current.set(firstFilePath, fileResult.content);
+          setCurrentContent(fileResult.content);
+          setError(null);
 
-            // Create a tab for this file with the correct folder ID
-            // Check ALL tabs for one matching this file in this folder context
-            const existingTab = Array.from(tabs.values()).find(t =>
-              t.filePath === firstFilePath && t.folderId === folderId
-            );
+          // Create a tab for this file with the correct folder ID
+          // Check ALL tabs for one matching this file in this folder context
+          const existingTab = Array.from(tabs.values()).find(t =>
+            t.filePath === firstFilePath && t.folderId === folderId
+          );
 
-            if (existingTab) {
-              // Tab already exists, just set it as active
-              const { setActiveTab } = useTabsStore.getState();
-              setActiveTab(existingTab.id);
-              setShowHome(false); // Hide home page and show file viewer
-            } else if (folderId) {
-              // Generate deterministic tab ID for this folder file
-              const tabId = ensureUniqueTabId(generateFolderFileTabId(folderId, firstFilePath), tabs);
-              // Create new tab
-              const fileName = firstFilePath.split(/[/\\]/).pop() || 'Untitled';
-              const newTab = {
-                id: tabId,
+          if (existingTab) {
+            // Tab already exists, just set it as active
+            const { setActiveTab } = useTabsStore.getState();
+            setActiveTab(existingTab.id);
+            setShowHome(false); // Hide home page and show file viewer
+          } else if (folderId) {
+            // Generate deterministic tab ID for this folder file
+            const tabId = ensureUniqueTabId(generateFolderFileTabId(folderId, firstFilePath), tabs);
+            // Create new tab
+            const fileName = firstFilePath.split(/[/\\]/).pop() || 'Untitled';
+            const newTab = {
+              id: tabId,
+              filePath: firstFilePath,
+              title: fileName,
+              scrollPosition: 0,
+              zoomLevel: 100,
+              searchState: null,
+              modificationTimestamp: Date.now(),
+              isDirty: false,
+              renderCache: null,
+              navigationHistory: [{
                 filePath: firstFilePath,
-                title: fileName,
                 scrollPosition: 0,
+                scrollLeft: 0,
                 zoomLevel: 100,
-                searchState: null,
-                modificationTimestamp: Date.now(),
-                isDirty: false,
-                renderCache: null,
-                navigationHistory: [{
-                  filePath: firstFilePath,
-                  scrollPosition: 0,
-                  scrollLeft: 0,
-                  zoomLevel: 100,
-                  timestamp: Date.now(),
-                }],
-                currentHistoryIndex: 0, // Start at position 0 (home)
-                forwardHistory: [],
-                createdAt: Date.now(),
-                folderId: folderId, // Use the folder ID we just got
-                isDirectFile: false, // This is from a folder, not a direct file
-              };
-              addTab(newTab);
+                timestamp: Date.now(),
+              }],
+              currentHistoryIndex: 0, // Start at position 0 (home)
+              forwardHistory: [],
+              createdAt: Date.now(),
+              folderId: folderId, // Use the folder ID we just got
+              isDirectFile: false, // This is from a folder, not a direct file
+            };
+            addTab(newTab);
 
-              // Set the new tab as active so it's visible
-              const { setActiveTab } = useTabsStore.getState();
-              setActiveTab(newTab.id);
-              setShowHome(false); // Hide home page and show file viewer
-            }
+            // Set the new tab as active so it's visible
+            const { setActiveTab } = useTabsStore.getState();
+            setActiveTab(newTab.id);
+            setShowHome(false); // Hide home page and show file viewer
           }
         } else {
-          // No markdown files found - create a tab showing folder overview
-          console.log('No markdown files found in folder, creating overview tab');
+          // No markdown file to show - create a tab showing folder overview
+          console.log('No markdown file to show in folder, creating overview tab');
 
           const folderName = folderPath.split(/[/\\]/).pop() || 'Folder';
           const overviewPath = `${folderPath}/[Folder Overview]`;
@@ -3111,27 +3123,20 @@ const AppLayout: React.FC = () => {
             setActiveTab(newTab.id);
           }
 
-          // Set content based on whether folder is truly empty or just has no markdown files
-          setCurrentFile(overviewPath);
-
-          // Check if folder has any subfolders (directories)
-          const hasSubfolders = (result.tree.children || []).some(
-            (node: any) => node.type === 'directory'
-          );
-
-          // Check if folder has any files at all (not just markdown)
-          const hasAnyFiles = (result.tree.children || []).length > 0;
-
-          if (!hasAnyFiles) {
-            // Truly empty folder
-            setCurrentContent(`# ${folderName}\n\n*This folder is empty.*\n\nAdd files to get started.`);
-          } else if (hasSubfolders) {
-            // Has subfolders but no markdown files in root or subfolders
-            setCurrentContent(`# ${folderName}\n\n*This folder contains no markdown files.*\n\nCreate a markdown file to get started.`);
+          // There is no file behind the overview, so its text has to be in the cache
+          let overview: string;
+          if (unreadable) {
+            overview = `*${unreadable} could not be opened.*\n\nChoose another document in the sidebar.`;
+          } else if ((result.tree.children || []).length === 0) {
+            overview = '*This folder is empty.*\n\nAdd files to get started.';
           } else {
-            // Has files but no markdown files
-            setCurrentContent(`# ${folderName}\n\n*This folder contains no markdown files.*\n\nCreate a markdown file to get started.`);
+            overview = '*This folder contains no markdown files.*\n\nCreate a markdown file to get started.';
           }
+          overview = `# ${folderName}\n\n${overview}`;
+          contentCacheRef.current.set(overviewPath, overview);
+          setCurrentFile(overviewPath);
+          setCurrentContent(overview);
+          setShowHome(false);
           setError(null);
         }
       }
@@ -3163,11 +3168,21 @@ const AppLayout: React.FC = () => {
         initializingFoldersRef.current.delete(folderId);
       }
     }
-    return problem;
+
+    if (problem) {
+      setToast({ message: problem, type: 'error' });
+      const { tabs, getActiveTab } = useTabsStore.getState();
+      if (addedFolder?.type === 'local' && !Array.from(tabs.values()).some((t) => t.folderId === addedFolder.id)) {
+        const { removeFolder, setActiveFolder } = useFoldersStore.getState();
+        removeFolder(addedFolder.id);
+        const folderOfTab = getActiveTab()?.folderId;
+        if (folderOfTab) setActiveFolder(folderOfTab);
+      }
+    }
   };
 
   /** Show one system dialog at a time, and report a failure (issue #32) */
-  const chooseAndOpen = async <T,>(pick: () => Promise<PickResult<T>>, open: (value: T) => Promise<string | null>) => {
+  const chooseAndOpen = async <T,>(pick: () => Promise<PickResult<T>>, open: (value: T) => Promise<void>) => {
     if (isChoosingRef.current) return;
     isChoosingRef.current = true;
     let result: PickResult<T>;
@@ -3176,14 +3191,17 @@ const AppLayout: React.FC = () => {
     } finally {
       isChoosingRef.current = false; // Opening can take long, and does not keep the dialog busy
     }
-    if (result.status === 'cancelled') return;
-    const problem = result.status === 'failed' ? result.message : await open(result.value);
-    if (problem) setToast({ message: problem, type: 'error' });
+    if (result.status === 'failed') {
+      setToast({ message: result.message, type: 'error' });
+    } else if (result.status === 'picked') {
+      await open(result.value);
+    }
   };
 
   /** Go to a tab that is open, and move its file or folder to the top of the recent items */
   const goToOpenTab = async (tab: Tab, path: string, type: ItemType) => {
     useTabsStore.getState().setActiveTab(tab.id);
+    setCurrentFile(tab.filePath); // Home also shows without a current file
     setShowHome(false);
     try {
       const displayName = path.split(/[/\\]/).filter(Boolean).pop() || path;
@@ -3198,37 +3216,32 @@ const AppLayout: React.FC = () => {
     const tabs = Array.from(useTabsStore.getState().tabs.values()).filter((t) => isSameFilePath(t.filePath, filePath));
     const openTab = tabs.find((t) => t.isDirectFile) ?? tabs[0];
     if (openTab) {
+      showNewContent(openTab, content);
       await goToOpenTab(openTab, filePath, ItemType.FILE);
     } else {
       await handleFileOpened(filePath, content, 'direct');
     }
-    return null;
   });
 
   /** Let the user choose a folder. Its first document opens, unless the folder already has a tab. */
   const openFolder = () => chooseAndOpen(pickFolder, async ({ folder, wasOpen }) => {
-    const { addFolder, removeFolder, setActiveFolder, activeFolderId: previousFolderId } = useFoldersStore.getState();
+    const { addFolder } = useFoldersStore.getState();
     const openTab = Array.from(useTabsStore.getState().tabs.values()).find((t) => t.folderId === folder.id);
     if (openTab) {
       addFolder(folder); // Makes the open folder the active one
       await goToOpenTab(openTab, folder.path, ItemType.FOLDER);
-      return null;
+      return;
     }
 
-    if (initializingFoldersRef.current.has(folder.id)) return null; // It is being opened already
+    if (initializingFoldersRef.current.has(folder.id)) return; // It is being opened already
 
     // Before the folder becomes active: an active folder without tabs opens its first document too
     initializingFoldersRef.current.add(folder.id);
     addFolder(folder);
-    const problem = await handleFolderOpened(folder.path);
-    if (!problem) {
-      if (!wasOpen) void watchFolder(folder.path);
-      setShowHome(false);
-    } else if (!wasOpen) {
-      removeFolder(folder.id);
-      if (previousFolderId) setActiveFolder(previousFolderId);
+    await handleFolderOpened(folder.path);
+    if (!wasOpen && useFoldersStore.getState().folders.some((f) => f.id === folder.id)) {
+      void watchFolder(folder.path);
     }
-    return problem;
   });
 
   openActionsRef.current = { openFile, openFolder };
@@ -3522,7 +3535,7 @@ const AppLayout: React.FC = () => {
 
                     // Check if this folder is already open
                     const { folders, addFolder, setActiveFolder } = useFoldersStore.getState();
-                    const existingFolder = folders.find(f => f.path === folderPath);
+                    const existingFolder = folders.find(f => isSameFilePath(f.path, folderPath));
 
                     let folderId: string;
 
@@ -3569,8 +3582,7 @@ const AppLayout: React.FC = () => {
                         lastAccessedAt: Date.now(),
                       };
 
-                      addFolder(newFolder);
-                      folderId = newFolder.id;
+                      folderId = addFolder(newFolder).id;
 
                       // Start watching the folder
                       console.log('[AppLayout] Starting folder watch setup for:', folderPath);

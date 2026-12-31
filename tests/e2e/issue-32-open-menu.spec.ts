@@ -50,9 +50,18 @@ const activeTab = (): Locator => page.locator('.tab-bar__tabs .tab--active:not(.
 const heading = (): Locator => page.locator('.markdown-viewer__buffer--active h1');
 const folderName = (): Locator => page.locator('.folder-switcher__name');
 
-async function fileMenu(item: 'Open File' | 'Open Folder'): Promise<void> {
+async function fileMenu(item: 'Open File' | 'Open Folder' | 'Close Folder'): Promise<void> {
   await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.locator('.title-bar__dropdown').getByText(item, { exact: true }).click();
+}
+
+/** Close every tab, and with them the folders, which leaves Home */
+async function closeAllTabs(): Promise<void> {
+  for (let left = await tabs().count(); left > 0; left--) {
+    await tabs().first().hover();
+    await page.getByTestId('tab-close').first().click();
+    await expect(tabs()).toHaveCount(left - 1);
+  }
 }
 
 async function openFolderNames(): Promise<string[]> {
@@ -233,12 +242,7 @@ test('AC6: a folder opened from the recent items is not opened again', async () 
   await dialogReturns(folderB);
   await fileMenu('Open Folder');
   await expectFolderBOpen();
-  // Close both folders by closing their tabs, and open B from the list on Home
-  for (let left = 2; left > 0; left--) {
-    await tabs().first().hover();
-    await page.getByTestId('tab-close').first().click();
-    await expect(tabs()).toHaveCount(left - 1);
-  }
+  await closeAllTabs();
   await page.locator('.item-card', { hasText: 'Folder B' }).click();
   await expect(heading()).toHaveText('Readme B');
 
@@ -301,14 +305,17 @@ test('AC1: another dialog can be opened while a folder is still loading', async 
   await expect(tabs()).toHaveCount(3);
 });
 
-test('AC7: a folder whose first document cannot be read gives an error message', async () => {
+test('AC7: a folder whose first document cannot be read gives an error message and stays usable', async () => {
   await mainAnswers('file:read', 'filePath', path.join(folderB, 'README.md'), { error: 'EBUSY' });
   await dialogReturns(folderB);
   await fileMenu('Open Folder');
   await expect(page.locator('.toast--error')).toContainText('EBUSY');
-  await expect(heading()).toHaveText('Readme A');
-  await expect(tabs()).toHaveCount(1);
-  expect(await openFolderNames()).toEqual(['Folder A']);
+  await expect(folderName()).toContainText('Folder B');
+  await expect(page.locator('.markdown-viewer__buffer--active')).toContainText('README.md could not be opened');
+
+  await page.locator('.file-tree').getByTitle(path.join(folderB, 'other.md'), { exact: true }).click();
+  await expect(heading()).toHaveText('Other B');
+  await expect(tabs()).toHaveCount(2);
 });
 
 test('AC7: a folder that may not be read gives an error message', async () => {
@@ -323,4 +330,64 @@ test('AC7: a folder that may not be read gives an error message', async () => {
   } finally {
     execFileSync('icacls', [folderB, '/remove:d', user]);
   }
+});
+
+test('AC7: a recent folder that may not be read gives an error message', async () => {
+  test.skip(process.platform !== 'win32', 'uses icacls');
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await closeAllTabs();
+
+  const user = os.userInfo().username;
+  execFileSync('icacls', [folderB, '/deny', `${user}:(RD)`]);
+  try {
+    await page.locator('.item-card', { hasText: 'Folder B' }).click();
+    await expect(page.locator('.toast--error')).toContainText('Folder cannot be read');
+    await expect(page.locator('.folder-switcher')).toHaveCount(0);
+  } finally {
+    execFileSync('icacls', [folderB, '/remove:d', user]);
+  }
+});
+
+test('AC6: opening a file again shows its new text', async () => {
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expectLooseFileOpen();
+  await tabs().first().click();
+  await expect(heading()).toHaveText('Readme A');
+
+  fs.writeFileSync(looseFile, '# Changed\n');
+  await fileMenu('Open File');
+  await expect(heading()).toHaveText('Changed');
+  await expect(tabs()).toHaveCount(2);
+});
+
+test('AC6: an open file is shown when its tab is active behind Home', async () => {
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expectLooseFileOpen();
+  await fileMenu('Close Folder');
+  await expect(page.locator('.file-opener__button')).toBeVisible();
+
+  await fileMenu('Open File');
+  await expect(heading()).toHaveText('Single');
+  await expect(page.locator('.file-opener__button')).toHaveCount(0);
+});
+
+test('Open Folder for This File uses the folder that is open from the recent items', async () => {
+  await dialogReturns(folderB);
+  await fileMenu('Open Folder');
+  await expectFolderBOpen();
+  await closeAllTabs();
+  await page.locator('.item-card', { hasText: 'Folder B' }).click();
+  await expect(heading()).toHaveText('Readme B');
+
+  await dialogReturns(path.join(folderB, 'other.md'));
+  await fileMenu('Open File');
+  await expect(heading()).toHaveText('Other B');
+  await page.locator('.sidebar-open-folder-button').click();
+  await expect(folderName()).toContainText('Folder B');
+  await expect(page.locator('.file-tree').getByTitle(path.join(folderB, 'other.md'), { exact: true })).toBeVisible();
+  expect(await openFolderNames()).toEqual(['Folder B']);
 });
