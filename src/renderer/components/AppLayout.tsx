@@ -3413,7 +3413,7 @@ const AppLayout: React.FC = () => {
   const hasContent = hasTabs || hasFolders;
 
   // Get content from cache for current file (prevents stale content from being passed to MarkdownViewer)
-  const contentForCurrentFile = currentFile ? (contentCacheRef.current.get(currentFile) || currentContent) : currentContent;
+  const contentForCurrentFile = currentFile ? (contentCacheRef.current.get(currentFile) ?? currentContent) : currentContent;
 
   // Issue #29: a tab store update renders synchronously, before React applies a pending
   // `currentFile` change. In that one render the viewer still shows the previous file, so the

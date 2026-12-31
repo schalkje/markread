@@ -488,3 +488,16 @@ test('AC7: an error message is not lost when an earlier one fades out', async ()
   await page.waitForTimeout(800);
   await expect(page.locator('.toast--error.toast--visible')).toContainText('EBUSY');
 });
+
+test('AC6: a file that was emptied does not keep its old text', async () => {
+  await dialogReturns(looseFile);
+  await fileMenu('Open File');
+  await expectLooseFileOpen();
+
+  fs.writeFileSync(looseFile, '');
+  await page.waitForTimeout(1500); // Automatic reload leaves the text of an emptied file
+  await expect(heading()).toHaveText('Single');
+  await fileMenu('Open File');
+  await expect(page.locator('.markdown-viewer h1', { hasText: 'Single' })).toHaveCount(0);
+  await expect(activeTab()).toContainText('single');
+});
