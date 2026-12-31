@@ -358,6 +358,7 @@ test('AC6: opening a file again shows its new text', async () => {
   await expect(heading()).toHaveText('Readme A');
 
   fs.writeFileSync(looseFile, '# Changed\n');
+  await page.waitForTimeout(1500); // Automatic reload only looks at the file that is showing
   await fileMenu('Open File');
   await expect(heading()).toHaveText('Changed');
   await expect(tabs()).toHaveCount(2);
@@ -387,6 +388,7 @@ test('Open Folder for This File uses the folder that is open from the recent ite
   await fileMenu('Open File');
   await expect(heading()).toHaveText('Other B');
   await page.locator('.sidebar-open-folder-button').click();
+  await expect(activeTab().locator('.tab__folder-indicator')).toHaveAttribute('title', 'Folder B');
   await expect(folderName()).toContainText('Folder B');
   await expect(page.locator('.file-tree').getByTitle(path.join(folderB, 'other.md'), { exact: true })).toBeVisible();
   expect(await openFolderNames()).toEqual(['Folder B']);
