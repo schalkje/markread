@@ -42,6 +42,29 @@ Combine images with links:
 [![GitHub](icon.png)](https://github.com)
 ```
 
+A link to an SVG file opens the drawing in its own tab. A link to another kind of image does not.
+
+## Copy, Save or Open an Image
+
+Hold the mouse over an image to see its buttons:
+
+- **PNG** copies the image to the clipboard. An SVG gets a white background, and of an animated GIF only one
+  picture is copied.
+- **Save** writes the original file. For an SVG you can also choose PNG as the file type.
+- **Tab** opens the image in its own tab, where you can zoom and drag it.
+
+Images smaller than 100 by 60 pixels, such as icons and badges, have no buttons, and neither has an image that
+could not be found.
+
+## Links in SVG Images
+
+The links in an SVG file work as [links in a diagram](links.md) do: hold the mouse over one to see its address, and
+click to follow it. A relative address starts at the folder of the SVG file. In the image's own tab, links open in a
+new tab.
+
+This works for SVG files on your computer of up to 5 MB, not for an SVG from the web. Scripts, animations and
+anything the SVG would load from elsewhere never run.
+
 ## Supported Formats
 
 - **PNG** - Best for screenshots, icons
