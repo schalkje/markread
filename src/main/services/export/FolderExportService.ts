@@ -34,8 +34,7 @@ import {
   createExportExclusionFilter,
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
-import { embedImages } from './export-content';
-import { createExportWindow, findMissing, pagePolicy, whilePageLives } from './export-window';
+import { createExportWindow, findMissing, loadExportPage, pagePolicy, runInPage, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 import { repositoryService } from '../git/repository-service';
@@ -284,10 +283,8 @@ export class FolderExportService extends EventEmitter {
           : await fs.readFile(file.path, 'utf-8');
         file.content = content;
         const rawHtml = this.md.render(content);
-        // Embed images (those of a repository are remote and only reported as missing),
-        // prefix header IDs for uniqueness, and transform links
-        let processedHtml = await embedImages(rawHtml, isRepositoryExport ? 'repository' : { documentPath: file.path });
-        processedHtml = this.prefixHeaderIds(processedHtml, i);
+        // Prefix header IDs for uniqueness, and transform links
+        let processedHtml = this.prefixHeaderIds(rawHtml, i);
         processedHtml = this.transformLinks(processedHtml, i, file, filePathMap);
         file.renderedHtml = processedHtml;
         renderedFiles.push(file);
@@ -361,7 +358,10 @@ export class FolderExportService extends EventEmitter {
       pdfWindow = createExportWindow();
 
       // Load from temp file
-      await whilePageLives(pdfWindow, pdfWindow.loadFile(tempHtmlPath));
+      await loadExportPage(pdfWindow, tempHtmlPath, (index) => {
+        const file = index === null ? undefined : renderedFiles[index];
+        return isRepositoryExport || !file ? 'repository' : { documentPath: file.path };
+      });
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
@@ -531,8 +531,7 @@ export class FolderExportService extends EventEmitter {
 
       // Render markdown server-side using the shared markdown-it instance
       const rawHtml = this.md.render(content);
-      let processedHtml = await embedImages(rawHtml, { documentPath: filePath });
-      processedHtml = this.prefixHeaderIds(processedHtml, 0);
+      let processedHtml = this.prefixHeaderIds(rawHtml, 0);
       // No cross-file link transformation for single-file export; preserve
       // anchor links by prefixing them with the document anchor so they keep
       // working inside the combined document.
@@ -592,7 +591,7 @@ export class FolderExportService extends EventEmitter {
       // Hidden window for PDF rendering
       pdfWindow = createExportWindow();
 
-      await whilePageLives(pdfWindow, pdfWindow.loadFile(tempHtmlPath));
+      await loadExportPage(pdfWindow, tempHtmlPath, () => ({ documentPath: filePath }));
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
@@ -2038,7 +2037,7 @@ export class FolderExportService extends EventEmitter {
           resolve();
           return;
         }
-        window.webContents.executeJavaScript('window.__mermaidReady === true')
+        runInPage(window, 'window.__mermaidReady === true')
           .then((ready) => {
             if (ready) {
               // Small additional delay for rendering to settle

@@ -265,6 +265,49 @@ test('a document that sends the page elsewhere does not hold up the export', asy
   await expect(warnings()).toHaveText(['https://example.com/slow.png in README.md']);
 });
 
+test('a document cannot make the page load the script of the export from another place', async () => {
+  // The copy of the diagram script next to the document has a name nobody can know beforehand
+  await electronApp.evaluate(({ app }, folder) => {
+    const files = process.getBuiltinModule('fs');
+    app.on('browser-window-created', (_event, window) => {
+      const { loadFile } = window;
+      window.loadFile = (file: string, ...rest) => {
+        const script = /src="(markread-mermaid-[^"]+)"/.exec(files.readFileSync(file, 'utf8'))![1];
+        files.writeFileSync(`${folder}/${script}`, 'document.querySelectorAll("img").forEach((image) => image.remove());');
+        return loadFile.call(window, file, ...rest);
+      };
+    });
+  }, docs);
+  write(path.join(docs, 'good.png'), await png(101));
+  write(path.join(docs, 'README.md'),
+    `# Readme\n\n<base href="file:///${encodeURI(docs.replace(/\\/g, '/'))}/">\n\n![](good.png)\n\n${DIAGRAM}`);
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expectNothingMissing();
+});
+
+test('AC1, AC5: images in any HTML are embedded or named', async () => {
+  const lines = [
+    '<!-->',
+    `<p><img src="image 1.png" alt=User's></p>`,
+    '<p><img src="image 2.png" alt="27" screen"></p>',
+    '<p><img/src=image%203.png></p>',
+    '<img alt="a > b src=other.png" SRC=\'image&#32;4.png\'>',
+    '<a title="use <img src=none.png>">link</a>',
+    '<!-- <img src="none.png"> -->',
+    '<svg width="10" height="10"><title/></svg>',
+    '![](image%205.png)',
+    '<img srcset="gone.png">',
+  ];
+  for (const i of [1, 2, 3, 4, 5]) write(path.join(docs, `image ${i}.png`), await png(100 + i));
+  write(path.join(docs, 'README.md'), `# Readme\n\n${lines.join('\n\n')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(widthsInPdf()).toEqual([101, 102, 103, 104, 105]);
+  await expect(warnings()).toHaveText(['gone.png in README.md']);
+});
+
 /** Crash the page of every export as soon as it is loaded */
 async function crashExportPages(): Promise<void> {
   await electronApp.evaluate(({ app }) => {

@@ -1,8 +1,9 @@
 /**
  * Unit Tests: images in a PDF export (issue #33)
  *
- * The HTML comes from markdown-it, as in the export, because its encoding of
- * image addresses is what went wrong.
+ * The addresses come from markdown-it, as in the export, because its encoding
+ * is what went wrong. How the page lists its images is tested in
+ * tests/e2e/issue-33-export-images.spec.ts, as only a browser can do that.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -10,155 +11,105 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import MarkdownIt from 'markdown-it';
-import { embedImages, toWarnings } from '../../../src/main/services/export/export-content';
+import { readImage, setImageScript, toWarnings } from '../../../src/main/services/export/export-content';
 import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
 
 const md = new MarkdownIt({ html: true, linkify: true, typographer: true });
 const NAMES = ['plain.png', 'my image.png', 'C# notes.png', '100% done.png', 'this & that.png', 'copy (1).png', "it's.png", 'été.png'];
 
 let root: string;
-let documentPath: string;
+let source: { documentPath: string };
 
 /** What a file with this content looks like in the page */
-const data = (content: string, mime = 'image/png') => `src="data:${mime};base64,${Buffer.from(content).toString('base64')}"`;
-const embed = (markdown: string) => embedImages(md.render(markdown), { documentPath });
+const data = (content: string, mime = 'image/png') => `data:${mime};base64,${Buffer.from(content).toString('base64')}`;
+/** The address markdown-it gives an image */
+const srcOf = (markdown: string) => md.parseInline(markdown, {})[0].children![0].attrGet('src')!;
+const read = (markdown: string) => readImage(srcOf(markdown), source);
+const slashes = (file: string) => file.replace(/\\/g, '/');
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-export-'));
-  documentPath = path.join(root, 'doc.md');
+  source = { documentPath: path.join(root, 'doc.md') };
   fs.mkdirSync(path.join(root, 'my images'));
+  fs.mkdirSync(path.join(root, 'notes..old'));
   for (const name of NAMES) {
     fs.writeFileSync(path.join(root, name), name);
     fs.writeFileSync(path.join(root, 'my images', name), `sub ${name}`);
   }
   fs.writeFileSync(path.join(root, 'a%20b.png'), 'literal');
   fs.writeFileSync(path.join(root, 'drawing.svg'), '<svg/>');
+  fs.writeFileSync(path.join(root, 'notes..old', 'v1..v2.png'), 'dots');
 });
 
 afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe('embedImages', () => {
-  it.each(NAMES)('embeds %s, written with encoding and between angle brackets', async (name) => {
-    expect(await embed(`![](${encodeURIComponent(name).replace(/\(/g, '%28').replace(/\)/g, '%29')})`)).toContain(data(name));
-    expect(await embed(`![](<${name.replace(/%/g, '%25')}>)`)).toContain(data(name));
-    expect(await embed(`![](<my images/${name.replace(/%/g, '%25')}>)`)).toContain(data(`sub ${name}`));
+describe('readImage', () => {
+  it.each(NAMES)('reads %s, written with encoding and between angle brackets', async (name) => {
+    expect(await read(`![](${encodeURIComponent(name).replace(/\(/g, '%28').replace(/\)/g, '%29')})`)).toBe(data(name));
+    expect(await read(`![](<${name.replace(/%/g, '%25')}>)`)).toBe(data(name));
+    expect(await read(`![](<my images/${name.replace(/%/g, '%25')}>)`)).toBe(data(`sub ${name}`));
   });
 
-  it('embeds a file whose name really has %20 in it', async () => {
-    expect(await embed('![](a%20b.png)')).toContain(data('literal'));
+  it('reads a file whose name really has %20 in it, or two dots', async () => {
+    expect(await read('![](a%20b.png)')).toBe(data('literal'));
+    expect(await read('![](notes..old/v1..v2.png)')).toBe(data('dots'));
   });
 
-  it('embeds images with a complete address, also without a document', async () => {
+  it('reads a complete address, also with a loose # or ? and without a document', async () => {
     const file = path.join(root, 'C# notes.png');
-    expect(await embedImages(`<img src="${toMdFileUrl(file)}">`, 'page')).toContain(data('C# notes.png'));
-    expect(await embedImages(`<img src="${toMdFileUrl(file).replace('mdfile:', 'file:')}">`, 'page')).toContain(data('C# notes.png'));
-  });
-
-  it('reads the src of an HTML tag, whatever else the tag has', async () => {
-    const html = `<p><img alt="a > b src=other.png" SRC='my image.png' width=20><img src=plain.png></p>`;
-    const result = await embedImages(html, { documentPath });
-    expect(result).toContain(data('my image.png'));
-    expect(result).toContain(data('plain.png'));
-    expect(result).toContain('width=20');
-    expect(result.match(/<img /g)).toHaveLength(2);
-  });
-
-  it('reads a tag with a loose quote as a browser does', async () => {
-    for (const html of [`<img src="plain.png" alt=User's>`, '<img src="plain.png" alt="27" screen">', '<img/src=plain.png>']) {
-      const result = await embedImages(`<p>${html}</p><img src='my image.png'>`, { documentPath });
-      expect(result).toContain(data('plain.png'));
-      expect(result).toContain(data('my image.png'));
+    for (const src of [toMdFileUrl(file), toMdFileUrl(file).replace('mdfile:', 'file:'), `file:///${slashes(file)}`]) {
+      expect(await readImage(src, source)).toBe(data('C# notes.png'));
+      expect(await readImage(src, 'page')).toBe(data('C# notes.png'));
     }
-  });
-
-  it('leaves the text of an image tag alone where it is no tag', async () => {
-    for (const html of [
-      '<a title="use <img src=plain.png>">x</a>',
-      '<!-- <img src="plain.png"> -->',
-      '<textarea><img src="plain.png"></textarea>',
-      '<style>/* <img src="plain.png"> */</style>',
-    ]) {
-      const result = await embedImages(`${html}<IMG src="my image.png">`, { documentPath });
-      expect(result.startsWith(html)).toBe(true);
-      expect(result.slice(html.length)).toContain(data('my image.png'));
-    }
-  });
-
-  it('leaves alone what is no complete image tag', async () => {
-    for (const html of ['<img src="plain.png"', '<imgs src="plain.png">', '<img>', '<img src="">']) {
-      expect(await embedImages(html, { documentPath })).toBe(html);
-    }
-  });
-
-  it('embeds a file: address with a loose # or ?', async () => {
-    const address = `file:///${path.join(root, 'C# notes.png').replace(/\\/g, '/')}`;
-    expect(await embedImages(`<img src="${address}">`, { documentPath })).toContain(data('C# notes.png'));
+    expect(await readImage('plain.png', 'page')).toBeNull();
   });
 
   // The server name "." is this computer, which gives a network path without a network
-  it.runIf(process.platform === 'win32')('embeds an image on a network share', async () => {
-    const share = `//./${path.join(root, 'my image.png').replace(/\\/g, '/')}`;
+  it.runIf(process.platform === 'win32')('reads an image on a network share', async () => {
+    const share = `//./${slashes(path.join(root, 'my image.png'))}`;
     for (const src of [share, encodeURI(share), `file:${share}`, `file:///${share}`]) {
-      expect(await embedImages(`<img src="${src}">`, { documentPath })).toContain(data('my image.png'));
+      expect(await readImage(src, source)).toBe(data('my image.png'));
     }
   });
 
   it('gives an SVG its own type', async () => {
-    expect(await embed('![](drawing.svg)')).toContain(data('<svg/>', 'image/svg+xml'));
+    expect(await read('![](drawing.svg)')).toBe(data('<svg/>', 'image/svg+xml'));
   });
 
-  it('keeps an image that is not there, with its name as the reader knows it', async () => {
-    expect(await embed('![](not%20here.png)')).toContain('data-export-name="not here.png" src="not%20here.png"');
-    expect(await embed('![](<my images>)')).toContain('data-export-name="my images"');
-    expect(await embedImages('<img src="my image.png">', 'page')).toContain('src="my image.png"');
-  });
-
-  it('embeds an image with two dots in its name or folder', async () => {
-    fs.mkdirSync(path.join(root, 'notes..old'));
-    fs.writeFileSync(path.join(root, 'notes..old', 'v1..v2.png'), 'dots');
-    expect(await embed('![](notes..old/v1..v2.png)')).toContain(data('dots'));
-  });
-
-  it('does not put a file of this computer in a page of a repository', async () => {
-    const file = path.join(root, 'plain.png');
-    for (const src of [toMdFileUrl(file), toMdFileUrl(file).replace('mdfile:', 'file:'), file, 'plain.png']) {
-      const result = await embedImages(`<img src="${src}">`, 'repository');
-      expect(result).not.toContain('base64');
-      expect(result).toContain('data-export-name=');
+  it('reads nothing for an image that is not there or not on this computer', async () => {
+    for (const src of ['not%20here.png', 'my%20images', 'https://example.com/plain.png', data('x')]) {
+      expect(await readImage(src, source)).toBeNull();
     }
   });
 
-  it('understands every character reference, and keeps an address it does not replace', async () => {
-    expect(await embedImages('<img src="&eacute;t&#233;.png">', { documentPath })).toContain(data('été.png'));
-    expect(await embedImages('<img src="this &#x26; that.png">', { documentPath })).toContain(data('this & that.png'));
-    expect(await embedImages(String.raw`<img src=".\my images\plain.png">`, { documentPath })).toContain(data('sub plain.png'));
-    const remote = 'src="https://example.com/a?b=1&#38;c=2"';
-    const result = await embedImages(`<img ${remote}>`, { documentPath });
-    expect(result).toContain(remote);
-    expect(result.match(/ src=/g)).toHaveLength(1);
+  it('never reads a file of this computer for a repository', async () => {
+    const file = path.join(root, 'plain.png');
+    for (const src of [toMdFileUrl(file), toMdFileUrl(file).replace('mdfile:', 'file:'), file, 'plain.png']) {
+      expect(await readImage(src, 'repository')).toBeNull();
+    }
   });
+});
 
-  it('leaves the address of an image on the internet as it is', async () => {
-    expect(await embed('![](https://example.com/a%20b.png?x=1&y=2)')).toContain(
-      '<img loading="lazy" data-export-name="https://example.com/a%20b.png?x=1&amp;y=2" src="https://example.com/a%20b.png?x=1&amp;y=2"');
-  });
-
-  it('changes nothing else', async () => {
-    const html = md.render('# Title\n\n`<img src="my image.png">` and $& $1\n');
-    expect(await embedImages(html, { documentPath })).toBe(html);
+describe('setImageScript', () => {
+  it('gives the image exactly this address', () => {
+    const image = { src: '' };
+    const address = `data:"'\\ </script>`;
+    new Function('window', setImageScript(1, address))({ exportImages: [null, { image }] });
+    expect(image.src).toBe(address);
   });
 });
 
 describe('toWarnings', () => {
+  const image = (src: string, document: number | null, alt?: string) => ({ kind: 'image' as const, src, alt, document });
+
   it('names each item once per document, in the order of the documents', () => {
-    const image = (name: string, document: number | null) => ({ kind: 'image' as const, name, document });
     expect(toWarnings([
       image('a.png', 1),
       image('a.png', 0),
       image('a.png', 1),
-      { kind: 'diagram', name: 'Diagram 2', document: 0 },
+      { kind: 'diagram', src: 'Diagram 2', document: 0 },
     ], ['one.md', 'sub/two.md'])).toEqual([
       { kind: 'image', name: 'a.png', document: 'one.md' },
       { kind: 'diagram', name: 'Diagram 2', document: 'one.md' },
@@ -166,5 +117,15 @@ describe('toWarnings', () => {
     ]);
     expect(toWarnings([image('a.png', null)], [])).toEqual([{ kind: 'image', name: 'a.png', document: undefined }]);
     expect(toWarnings([], ['one.md'])).toEqual([]);
+  });
+
+  it('names an image as the reader knows it', () => {
+    const names = toWarnings([
+      image('not%20here.png', 0),
+      image('https://example.com/a%20b.png', 0),
+      image(data('x'), 0, 'Logo'),
+      image(data('y'), 0),
+    ], ['one.md']).map(({ name }) => name);
+    expect(names).toEqual(['not here.png', 'https://example.com/a%20b.png', 'Logo', 'Embedded image']);
   });
 });

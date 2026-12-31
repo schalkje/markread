@@ -16,8 +16,7 @@ import type {
   ExportError,
 } from '../../../shared/types/export';
 import { ExportErrorCode } from '../../../shared/types/export';
-import { embedImages } from './export-content';
-import { createExportWindow, findMissing, pagePolicy, whilePageLives } from './export-window';
+import { createExportWindow, findMissing, loadExportPage, pagePolicy, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
 
@@ -99,10 +98,9 @@ export class PdfExportService extends EventEmitter {
       this.emitProgress(job);
 
       // Load the HTML from a temp file: Chromium refuses a data: URL of more than about 2 MB
-      const html = (await embedImages(htmlContent, 'page'))
-        .replace(/^\s*(<!doctype[^>]*>)?/i, (start) => start + pagePolicy());
+      const html = htmlContent.replace(/^\s*(<!doctype[^>]*>)?/i, (start) => start + pagePolicy());
       await fs.writeFile(tempHtmlPath, '\uFEFF' + html, 'utf-8');
-      await whilePageLives(pdfWindow, pdfWindow.loadFile(tempHtmlPath));
+      await loadExportPage(pdfWindow, tempHtmlPath, () => 'page');
 
       // Wait for content to finish rendering (including async elements like diagrams)
       await whilePageLives(pdfWindow, this.waitForContentReady());
