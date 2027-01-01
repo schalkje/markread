@@ -27,9 +27,11 @@ describe('createLinkCopy', () => {
   });
 
   it('makes no copy when the styles depend on the size of the image, or the parts have no end', () => {
-    for (const css of ['@media (max-width: 500px) { a { display: none } }', 'text { font-size: 5vw }']) {
-      expect(copyOf(`<style>${css}</style>${LINK}`)).toBeNull();
-    }
+    expect(copyOf(`<style>text { font-size: 5vw }</style>${LINK}`)).toBeNull();
+    expect(copyOf(`<style media="(max-width: 700px)">a { display: none }</style>${LINK}`)).toBeNull();
+    expect(copyOf(`<rect x="calc(10vw + 5px)"/>${LINK}`)).toBeNull();
+    expect(copyOf(LINK, 'viewBox="0 0 9 9" style="font-size: 3vw"')).toBeNull();
+    expect(copyOf(LINK, 'viewBox="0 0 9 9" width="100vw"')).not.toBeNull();
     expect(copyOf(`<style>@font-face { font-family: f; src: url(data:font/woff2;base64,AA5Vh+3vb/) }</style>${LINK}`)).not.toBeNull();
     expect(copyOf(`<g id="5vh" class="a 5vw"/>${LINK}`)).not.toBeNull();
     expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="10" y="5px"/>`)).not.toBeNull();
@@ -66,6 +68,13 @@ describe('createLinkCopy', () => {
     expect(copy).not.toContain('data-svg-original');
   });
 
+  it('takes no long time for a text that is made for that', () => {
+    const start = performance.now();
+    for (const css of ['@media '.repeat(100000), 'url('.repeat(200000), '"'.repeat(200001)]) copyOf(`<style>${css}</style>${LINK}`);
+    copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="${'1'.repeat(200000)}z"/>`);
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+
   it('has the coordinates of the image', () => {
     expect(createLinkCopy(svg(LINK, 'width="300" height="150"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
     // A browser does not scale these with the image
@@ -77,10 +86,10 @@ describe('createLinkCopy', () => {
     expect(copy.hasAttribute('width')).toBe(false);
   });
 
-  it('puts a shape in the place of a picture', () => {
+  it('keeps the place of a picture from elsewhere, without the picture', () => {
     const copy = createLinkCopy(svg('<a href="a.md"><image href="https://x.test/p.png" x="1" y="2" width="3" height="4"/></a>'), size)!;
-    expect(copy.querySelector('image')).toBeNull();
-    expect(copy.querySelector('a rect')?.getAttribute('width')).toBe('3');
+    expect(copy.querySelector('image')?.getAttribute('href')).toMatch(/^data:/);
+    expect(copy.querySelector('a image')?.getAttribute('width')).toBe('3');
     expect(copy.outerHTML).not.toContain('x.test');
   });
 

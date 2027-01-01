@@ -16,6 +16,8 @@ import { listenForLinks, type LinkSource } from './follow-link';
 /** Larger ones stay an image without links, to keep the page fast */
 const MAX_LENGTH = 5 * 1024 * 1024;
 const MAX_ELEMENTS = 10000;
+/** Elements times style rules */
+const MAX_MATCHES = 3000000;
 
 const SVG = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
@@ -28,11 +30,11 @@ const TAGS: readonly string[] = [
   'clipPath', 'mask', 'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
 ];
 
-/**
- * A picture from elsewhere can be clicked where it is, without the picture itself. HTML is left out, but a `<switch>`
- * has to see that it was there, or it draws what is meant for a browser without HTML.
- */
-const STAND_IN = new Map([['image', 'rect'], ['foreignObject', 'g']]);
+/** HTML is left out, but a `<switch>` has to see that it was there, or it draws what is meant for a browser without HTML */
+const STAND_IN = new Map([['foreignObject', 'g']]);
+
+/** In the place of a picture from elsewhere, which can be clicked where it is */
+const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 /** What DOMPurify does not know of the attributes for drawing */
 const MORE_ATTRIBUTES: readonly string[] = [
@@ -54,15 +56,18 @@ const canLoad = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
 const loads = (css: string): boolean => css.includes('\\') || canLoad(css);
 
 /** What looks at the size of the image; in the copy it would look at that of the window */
-const DEPENDS_ON_SIZE = /@container|@scope|@media[^{]*(width|height|orientation|aspect-ratio)|\d([sld]?v|cq)(w|h|i|b|min|max)\b/i;
-const SIZE_OF_WINDOW = /(^|[\s,])[-+.\d]+([sld]?v|cq)(w|h|i|b|min|max)(?=$|[\s,])/i;
+const SIZE_OF_WINDOW = /\d([sld]?v|cq)(w|h|i|b|min|max)\b/i;
+const SIZE_IN_CONDITION = /width|height|orientation|aspect-ratio/i;
+/** Attributes with a text or a name, in which such a size says nothing */
+const NO_SIZE = /^(id|class|href|d|title|lang|data-.*|aria-.*|on.*)$/i;
 /** Without the data of a font or a picture, which can hold any text */
-const withoutData = (css: string): string => css.replace(/url\([^)]*\)|"[^"]*"|'[^']*'/g, ' ');
-const dependsOnSize = (element: Element): boolean =>
-  (element.localName === 'style' && DEPENDS_ON_SIZE.test(withoutData(element.textContent ?? '')))
-  || Array.from(element.attributes).some(({ localName, value }) => (localName === 'style'
-    ? DEPENDS_ON_SIZE.test(withoutData(value))
-    : !['id', 'class', 'href'].includes(localName) && SIZE_OF_WINDOW.test(value)));
+const withoutData = (css: string): string => css.replace(/url\([^()]*\)|"[^"]*"|'[^']*'/g, ' ');
+const dependsOnSize = (element: Element, isRoot: boolean): boolean =>
+  (element.localName === 'style' && (SIZE_OF_WINDOW.test(withoutData(element.textContent ?? ''))
+    || SIZE_IN_CONDITION.test(element.getAttribute('media') ?? '')))
+  || Array.from(element.attributes).some(({ localName, value }) => !NO_SIZE.test(localName)
+    // The image already has the size of the root
+    && !(isRoot && /^(width|height)$/.test(localName)) && SIZE_OF_WINDOW.test(withoutData(value)));
 
 /** A picture that is in the SVG itself */
 const isOwnPicture = (address: string): boolean => /^\s*data:image\//i.test(address);
@@ -193,7 +198,7 @@ function cleanStyleAttribute(css: string, fonts: OwnFonts): string {
 function copyKnown(from: Element, target: Document, fonts: OwnFonts, originals: Element[]): SVGElement {
   const isOwn = from.localName === 'image'
     && isOwnPicture(from.getAttribute('href') ?? from.getAttributeNS(XLINK, 'href') ?? '');
-  const copy = target.createElementNS(SVG, (!isOwn && STAND_IN.get(from.localName)) || from.localName);
+  const copy = target.createElementNS(SVG, STAND_IN.get(from.localName) ?? from.localName);
   for (const { namespaceURI, localName, value } of Array.from(from.attributes)) {
     if (namespaceURI === XLINK && localName === 'href') {
       if (!from.hasAttribute('href')) copy.setAttribute('href', value);
@@ -212,8 +217,8 @@ function copyKnown(from: Element, target: Document, fonts: OwnFonts, originals: 
   if (from.localName === 'foreignObject') return copy; // It shows nothing, so no style matters
   copy.setAttribute(ORIGINAL, `${originals.push(from) - 1}`);
   if (from.localName === 'image' && !isOwn) {
-    copy.removeAttribute('href');
-    copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; fill: #000 !important`);
+    copy.setAttribute('href', PIXEL);
+    copy.setAttribute('preserveAspectRatio', 'none');
   }
 
   for (const child of Array.from(from.childNodes)) {
@@ -241,12 +246,14 @@ const moves = (style: CSSStyleDeclaration): boolean =>
   Array.from(style).some((name) => MOVES_ROOT.test(name) && !NOTHING.test(style.getPropertyValue(name)));
 const setsFontSize = (style: CSSStyleDeclaration): boolean => !['', '16px'].includes(style.getPropertyValue('font-size'));
 
-/** Whether all in the SVG stays where it is, and the whole fills the image */
+/** Whether all in the SVG stays where it is, whatever the size of the window, and the whole fills the image */
 function isInPlace(root: Element, rules: CSSRule[]): boolean {
   const inert = document.implementation.createHTMLDocument('').createElement('div');
   inert.style.cssText = root.getAttribute('style') ?? '';
   const ofRoot = [inert.style];
   for (const rule of rules) {
+    if (/^@(container|scope)/i.test(rule.cssText.slice(0, 10))) return false;
+    if ('media' in rule && SIZE_IN_CONDITION.test((rule as CSSMediaRule).media.mediaText)) return false;
     if ('keyText' in rule) {
       if (!Array.from((rule as CSSKeyframeRule).style).every((name) => STAYS_IN_PLACE.test(name))) return false;
     } else if ('selectorText' in rule && matching(root.ownerDocument, (rule as CSSStyleRule).selectorText).includes(root)) {
@@ -280,6 +287,7 @@ function matching(parent: Document | DocumentFragment, selector: string): Elemen
  */
 function hasSameStyles(copy: DocumentFragment, originals: Element[], rules: CSSRule[]): boolean {
   const copies = Array.from(copy.querySelectorAll(`[${ORIGINAL}]`));
+  if (copies.length * rules.length > MAX_MATCHES) return false;
   const originalOf = new Map(copies.map((element) => [element, originals[Number(element.getAttribute(ORIGINAL))]]));
   return rules.every((rule) => {
     if (!('selectorText' in rule)) return true;
@@ -291,9 +299,9 @@ function hasSameStyles(copy: DocumentFragment, originals: Element[], rules: CSSR
   });
 }
 
-const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px)?$/i;
+const NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?(px)?$/i;
 /** A length that does not depend on what is around it */
-const OWN_LENGTH = /^\+?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px|pt|pc|cm|mm|in|q|em|ex|rem|ch)?$/i;
+const OWN_LENGTH = /^\+?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?(px|pt|pc|cm|mm|in|q|em|ex|rem|ch)?$/i;
 
 /**
  * A part of the file that is used elsewhere (`<use>`) can have links of its own. The mouse does not
@@ -356,7 +364,7 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return null;
   if (drawing.getElementsByTagNameNS(SVG, 'a').length === 0) return null;
   if (drawing.getElementsByTagName('*').length > MAX_ELEMENTS) return null;
-  if (Array.from(drawing.getElementsByTagNameNS(SVG, '*')).some((element) => element !== root && dependsOnSize(element))) return null;
+  if (Array.from(drawing.getElementsByTagNameNS(SVG, '*')).some((element) => dependsOnSize(element, element === root))) return null;
 
   // Without a size and coordinates of its own, a browser does not scale it with the image
   const hasOwnSize = ['width', 'height'].every((name) => OWN_LENGTH.test(root.getAttribute(name)?.trim() ?? ''));

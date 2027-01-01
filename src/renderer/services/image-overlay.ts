@@ -16,6 +16,8 @@ const HIDE_DELAY = 500;
 
 /** What the bar with buttons needs above an image */
 const BAR_HEIGHT = 48;
+/** An image that is less high is mostly covered by the bar */
+const SMALL = 120;
 
 /** An image that is not found or fails gets a drawing in its place, with this mark */
 export const markAsMissing = (image: HTMLImageElement): void => { image.dataset.missing = 'true'; };
@@ -152,6 +154,7 @@ export function listenForImages(
     // The page can scroll, zoom or change under the mouse
     let frame = 0;
     let hasLinks = false;
+    const inLink = !!image.closest('a[href]');
     let placed = '';
     const boxes = boxesAround(image, container);
     const place = () => {
@@ -167,8 +170,10 @@ export function listenForImages(
       if (css !== placed) overlay.style.cssText = placed = css;
       overlay.classList.toggle('image-overlay--narrow', box.width < 220);
       // Not over the links of an SVG when there is room beside it, and always in sight
-      const isAbove = hasLinks && box.top - area.top >= BAR_HEIGHT;
-      const isBelow = hasLinks && !isAbove && area.bottom - box.top - box.height >= BAR_HEIGHT;
+      // Nor over a small image, or one in a link, where a click on a button would be a surprise
+      const isBeside = hasLinks || inLink || box.height < SMALL;
+      const isAbove = isBeside && box.top - area.top >= BAR_HEIGHT;
+      const isBelow = isBeside && !isAbove && area.bottom - box.top - box.height >= BAR_HEIGHT;
       overlay.classList.toggle('image-overlay--above', isAbove);
       overlay.classList.toggle('image-overlay--below', isBelow);
       if (bar) {

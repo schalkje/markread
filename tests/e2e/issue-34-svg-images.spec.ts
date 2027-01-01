@@ -522,6 +522,7 @@ const LINK_CASES: Record<string, string> = {
     + '<a href="c.md"><text style="font-family: own; font-size: 30px" x="5" y="160">Open WWW iii the guide</text></a>',
   'a style that looks at data': '<style>[data-hidden] { display: none } [aria-label="b"] { transform: translate(200px, 0) }</style><a data-hidden="1" href="h.md"><rect width="600" height="200"/></a><a href="a.md"><rect aria-label="b" width="150" height="80"/></a>',
   'lines that move and a style under the mouse': '<style>@keyframes dash { to { stroke-dashoffset: 9 } } path { animation: dash 2s infinite; stroke-dasharray: 5 } a:hover rect { transform: translate(300px, 0) }</style><path d="M0 190H600" stroke="red"/><a href="a.md"><rect width="150" height="150"/></a>',
+  'a picture from elsewhere': '<style>rect { fill: none }</style><a href="a.md"><image href="https://evil.test/p.png" x="100" y="20" width="200" height="100"/></a>',
   'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
 };
 test('AC1: a link is where a browser has it', async () => {
@@ -721,6 +722,8 @@ test('AC1: an image has no links when their place is not sure', async () => {
     counts: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>rect:nth-child(2) { transform: translate(300px, 0) }</style><a href="a.md"><title>t</title><rect width="150" height="80"/></a></svg>',
     'moved by a style': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>svg { padding: 20px }</style>${link}</svg>`,
     'style for a use': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>g > use { transform: scale(2) }</style><defs><g id="p">${link}</g></defs><g><use href="#p"/></g></svg>`,
+    'another size': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>@media (max-width: 700px) { a { display: none } }</style>${link}</svg>`,
+    'another font size': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" style="font-size: 3vw">${link}</svg>`,
     'left out': '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>@media screen { [onclick] { display: none } }</style><a onclick="x()" href="a.md"><rect width="600" height="200"/></a></svg>',
     'rem by a style': '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>:root { font-size: 20px }</style><a href="a.md"><rect x="5rem" y="2rem" width="10rem" height="4rem"/></a></svg>',
     rem: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" style="font-size: 20px"><a href="a.md"><rect x="5rem" y="2rem" width="10rem" height="4rem"/></a></svg>',
@@ -802,6 +805,18 @@ test('AC3: the buttons of a wide image are in sight when the page is zoomed in',
   await page.mouse.move(500, 400);
   await page.mouse.move(503, 400);
   await expect(button('open-tab')).toBeInViewport();
+});
+
+test('AC3: the buttons are not over a small image or one in a link', async () => {
+  write(path.join(docs, 'images', 'logo.png'), fs.readFileSync(PICTURE));
+  await openFolder(`# Readme\n\n${FILLER.slice(0, 120)}<img alt="logo" src="images/logo.png" width="150" height="60">\n\n${FILLER.slice(0, 120)}[<img alt="linked" src="images/logo.png" width="400">](docs/C%23%20notes.md)\n\n${FILLER}`);
+  for (const alt of ['logo', 'linked']) {
+    await moveTo(image(alt), { x: 640, y: 200 });
+    await expect(button('open-tab')).toBeVisible();
+    const bar = (await page.locator('.image-overlay .diagram-actions').boundingBox())!;
+    const box = (await image(alt).boundingBox())!;
+    expect(bar.y + bar.height <= box.y || bar.y >= box.y + box.height, alt).toBe(true);
+  }
 });
 
 test('AC3: the buttons of a narrow image at the right edge are in sight', async () => {
