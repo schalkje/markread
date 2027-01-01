@@ -28,6 +28,25 @@ export function networkHostOf(filePath: string): string | null {
   return (/^unc$/i.test(second) && third ? third : host).toLowerCase();
 }
 
+/** A path that `mayRead` always refuses */
+const REFUSED = '\\\\?\\';
+
+/**
+ * Where a link in `folder` goes, with the names that follow it in the path. On Windows a link can
+ * hold any name that the system knows, so only three forms count: a relative path, a path on a
+ * drive, and a path that starts with the name of a computer.
+ */
+function resolveTarget(folder: string, target: string, names: string[]): string {
+  if (process.platform !== 'win32') return path.resolve(folder, target, ...names);
+  const whole = [target, ...names].join('\\').replace(/\//g, '\\')
+    .replace(/^\\\?\?\\/, REFUSED) // How Windows writes `\\?\` in a link
+    .replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
+  if (/^[a-z]:\\/i.test(whole) || !/^(\\|[a-z]:)/i.test(whole)) return path.resolve(folder, whole);
+
+  const onNetwork = /^\\\\/.test(whole) ? path.resolve(whole.replace(/^\\+/, '\\\\')) : REFUSED;
+  return networkHostOf(onNetwork) ? onNetwork : REFUSED;
+}
+
 /** The first link in the path, followed one step, or null without one. Does not touch where it goes. */
 async function followLink(filePath: string): Promise<string | null> {
   const { root } = path.parse(filePath);
@@ -38,9 +57,7 @@ async function followLink(filePath: string): Promise<string | null> {
     current = path.join(current, name);
     const target = await readlink(current).catch(() => null);
     if (target === null) continue;
-    // Windows writes `\\?\` in a link as `\??\`, and a device can also have its own name there
-    const written = process.platform === 'win32' ? target.replace(/^\\(\?\?\\|(?=Device\\))/i, '\\\\?\\') : target;
-    return path.resolve(folder, written, ...names.slice(index + 1));
+    return resolveTarget(folder, target, names.slice(index + 1));
   }
   return null;
 }
@@ -111,6 +128,8 @@ export async function mayOpenFileUrl(url: string): Promise<boolean> {
     // Windows leaves out dots and spaces at the end of a name when the window opens the file, but
     // not when `readlink` looks for it, which then misses a link
     if (process.platform === 'win32' && filePath.split(path.sep).some((name) => /[. ]$/.test(name))) return false;
+    // The window follows a shortcut of Windows too, and no image is one
+    if (/\.lnk$/i.test(filePath)) return false;
     return await mayOpen(filePath);
   } catch {
     return false; // No path on this computer

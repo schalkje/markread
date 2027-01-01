@@ -88,6 +88,12 @@ test('no other way in: an mdfile address, looking up an image, and copying one',
   expect(await status(linked('linked'))).toBe(200);
   expect(await status(linked('linked.'))).toBe(403);
 
+  // The window would follow a shortcut of Windows
+  const shortcut = path.join(root, 'shortcut.lnk');
+  await electronApp.evaluate(({ shell }, [link, target]) => shell.writeShortcutLink(link, { target }), [shortcut, path.join(root, 'local.png')]);
+  expect(fs.existsSync(shortcut)).toBe(true);
+  expect(await status(`mdfile:///${encodeURI(shortcut.replace(/\\/g, '/'))}`)).toBe(403);
+
   const result = await page.evaluate(({ basePath, relativePath }) =>
     (window as unknown as { electronAPI: { file: { resolvePath: (p: unknown) => Promise<unknown> } } })
       .electronAPI.file.resolvePath({ basePath, relativePath }), { basePath: path.join(root, 'README.md'), relativePath: `//${SHARE}/a.png` });

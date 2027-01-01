@@ -32,12 +32,38 @@ describe.runIf(process.platform === 'win32')('mayOpen', () => {
     ['a folder above it', 'Q:\\docs', '\\\\blocked.invalid\\s'],
     ['a device', 'Q:\\docs', '\\??\\UNC\\blocked.invalid\\s'],
     ['a device by its own name', 'Q:\\docs', '\\Device\\Mup\\blocked.invalid\\s'],
+    ['only a computer', 'Q:\\docs', '\\\\blocked.invalid'],
+    ['only a computer and a slash', 'Q:\\docs', '\\\\blocked.invalid\\'],
+    ['three slashes', 'Q:\\docs', '\\\\\\blocked.invalid\\s'],
+    ['forward slashes', 'Q:\\docs', '//blocked.invalid/s'],
+    ['a device with two slashes', 'Q:\\docs', '\\\\?\\UNC\\\\blocked.invalid\\s'],
+    ['an old name of a device', 'Q:\\docs', '\\DosDevices\\UNC\\blocked.invalid\\s'],
+    ['a folder of devices', 'Q:\\docs', '\\GLOBAL??\\UNC\\blocked.invalid\\s'],
+    ['a path without a drive', 'Q:\\docs', '\\other'],
+    ['a drive without a slash', 'Q:\\docs', 'R:other'],
     ['a device by another name', 'Q:\\docs', '\\\\?\\GLOBALROOT\\Device\\Mup\\blocked.invalid\\s'],
   ])('refuses a link: %s', async (_name, link, target) => {
     links.set(link, target);
     expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(false);
     expect(await access.mayOpenFileUrl('file:///Q:/docs/a.png')).toBe(false);
     expect(asked.filter((file) => file.includes('blocked.invalid'))).toEqual([]);
+  });
+
+  it.each(['R:\\other', '\\??\\R:\\other', '\\\\?\\R:\\other', '..\\other', 'other', './other'])('follows a link to %s', async (target) => {
+    links.set('Q:\\docs', target);
+    expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(true);
+    expect(asked.at(-1)).toMatch(/^[QR]:\\other\\a\.png$/);
+  });
+
+  it('opens a share through a link that names only the computer, when it was opened', async () => {
+    links.set('Q:\\docs', '\\\\nas.invalid');
+    await access.rememberOpened('\\\\nas.invalid\\s');
+    expect(await access.mayOpen('Q:\\docs\\s\\a.png')).toBe(true);
+    expect(asked.at(-1)).toBe('\\\\nas.invalid\\s\\a.png');
+  });
+
+  it('refuses a shortcut', async () => {
+    expect(await access.mayOpenFileUrl('file:///Q:/docs/a.LNK')).toBe(false);
   });
 
   it('refuses an address with a name that Windows opens as another one', async () => {
