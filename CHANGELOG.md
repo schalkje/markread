@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.10.0] - 2027-01-01
 
 ### Security
-- A document can no longer make MarkRead contact another computer in the network through an image. Windows could send that computer a hash of your password. Images on a network share still show when you opened something from that same computer.
+- A document can no longer make MarkRead contact another computer in the network through an image. Windows could send that computer a hash of your password. This also covers symbolic links, and files in a Git repository with a name that Windows reads as a network path. Images on a network share still show when you opened something from that computer by the same name.
 
 ### Added
 - **Buttons on images**: hold the mouse over an image to copy it as PNG, save it, or open it in its own tab with zoom and dragging. An SVG can also be saved as PNG.

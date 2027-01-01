@@ -1,4 +1,5 @@
 import { app, BrowserWindow, net, session } from 'electron';
+import { tmpdir } from 'os';
 import { pathToFileURL } from 'url';
 
 import { createWindow } from './window-manager';
@@ -6,7 +7,7 @@ import { registerIpcHandlers } from './ipc-handlers';
 import { registerExportHandlers } from './ipc/export-handlers';
 import { initLogger } from './logger';
 import { loadUIState } from './ui-state-manager';
-import { mayLoadFileUrl, mayRead, rememberOpened } from './services/network-access';
+import { mayOpenFileUrl, mayRead, rememberOpened } from './services/network-access';
 import { initAutoUpdater, cleanupAutoUpdater } from './auto-updater';
 import { initFileAssociations, setupMacOSFileHandler, parseFileFromArgs, handleFileOpen } from './file-associations';
 
@@ -63,11 +64,13 @@ app.whenReady().then(async () => {
     initFileAssociations(mainWindow);
     setupMacOSFileHandler(mainWindow);
 
-    rememberOpened(__dirname); // MarkRead itself can be on another computer
+    // MarkRead itself, and the page a PDF is made from, can be on another computer
+    await Promise.all([rememberOpened(__dirname), rememberOpened(tmpdir())]);
     // A document can name a file on another computer, also in a style, and the page asks for it
     // before any script sees it
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: /^file:/i.test(details.url) && !mayLoadFileUrl(details.url) });
+      if (!/^file:/i.test(details.url)) return callback({ cancel: false });
+      void mayOpenFileUrl(details.url).then((isAllowed) => callback({ cancel: !isAllowed }));
     });
 
     // Register protocol handler for mdfile:// URLs on the default session
@@ -96,7 +99,7 @@ app.whenReady().then(async () => {
         // pathToFileURL handles encoding properly. It also works out `..`, so its address is checked
         // too; the path goes first, because pathToFileURL throws on some network paths.
         const fileUrl = mayRead(filePath) ? pathToFileURL(filePath).href : null;
-        if (!fileUrl || !mayLoadFileUrl(fileUrl)) {
+        if (!fileUrl || !await mayOpenFileUrl(fileUrl)) {
           console.warn('[Protocol] Refused a file on another computer in the network');
           return new Response('Forbidden', { status: 403 });
         }

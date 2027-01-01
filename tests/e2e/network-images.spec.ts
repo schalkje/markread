@@ -93,3 +93,22 @@ test('no other way in: an mdfile address, looking up an image, and copying one',
   `file://${SHARE}/a.png`);
   expect(copied).toMatchObject({ success: false, error: expect.stringContaining('another computer in the network') });
 });
+
+// These names are this computer itself, and the share does not exist
+test('a computer that the reader opened something from may be used', async () => {
+  const lookUp = (host: string) => page.evaluate((payload) =>
+    (window as unknown as { electronAPI: { file: { resolvePath: (p: unknown) => Promise<unknown> } } })
+      .electronAPI.file.resolvePath(payload), { basePath: path.join(root, 'README.md'), relativePath: `//${host}/no-such-share/a.png` });
+  const open = (method: string, payload: unknown) => page.evaluate(([name, data]) =>
+    (window as unknown as { electronAPI: { file: Record<string, (p: unknown) => Promise<unknown>> } })
+      .electronAPI.file[name as string](data), [method, payload]);
+
+  const ways: [string, string, string][] = [
+    ['localhost', 'read', 'filePath'], ['127.0.0.1', 'getFolderTree', 'folderPath'], ['127.0.0.2', 'getDirectoryListing', 'directoryPath'],
+  ];
+  for (const [host, method, name] of ways) {
+    expect(await lookUp(host)).toMatchObject({ isRefused: true });
+    await open(method, { [name]: `//${host}/no-such-share/docs` });
+    expect(await lookUp(host)).toMatchObject({ success: true, exists: false });
+  }
+});

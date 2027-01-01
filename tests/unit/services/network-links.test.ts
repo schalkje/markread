@@ -1,0 +1,70 @@
+/**
+ * Links in the file system that lead to another computer. Windows needs extra rights to make
+ * one, so here `readlink` gives them for paths that do not exist.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const links = vi.hoisted(() => new Map<string, string>());
+const asked = vi.hoisted(() => [] as string[]);
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>();
+  const readlink = async (file: string) => {
+    asked.push(file);
+    return links.get(file) ?? actual.readlink(file);
+  };
+  return { ...actual, default: { ...actual, readlink }, readlink };
+});
+
+let access: typeof import('../../../src/main/services/network-access');
+beforeEach(async () => {
+  links.clear();
+  asked.length = 0;
+  vi.resetModules();
+  access = await import('../../../src/main/services/network-access');
+});
+
+describe.runIf(process.platform === 'win32')('mayOpen', () => {
+  it.each([
+    ['a file', 'Q:\\docs\\a.png', '\\\\blocked.invalid\\s\\a.png'],
+    ['a folder above it', 'Q:\\docs', '\\\\blocked.invalid\\s'],
+    ['a device', 'Q:\\docs', '\\??\\UNC\\blocked.invalid\\s'],
+    ['a device by another name', 'Q:\\docs', '\\\\?\\GLOBALROOT\\Device\\Mup\\blocked.invalid\\s'],
+  ])('refuses a link: %s', async (_name, link, target) => {
+    links.set(link, target);
+    expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(false);
+    expect(await access.mayOpenFileUrl('file:///Q:/docs/a.png')).toBe(false);
+    expect(asked.filter((file) => file.includes('blocked.invalid'))).toEqual([]);
+  });
+
+  it('refuses a link behind another link, and links in a circle', async () => {
+    links.set('Q:\\docs', '..\\Q2');
+    links.set('Q:\\Q2\\a.png', '\\\\blocked.invalid\\s\\a.png');
+    expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(false);
+    links.set('Q:\\x', 'Q:\\y');
+    links.set('Q:\\y', 'Q:\\x');
+    expect(await access.mayOpen('Q:\\x\\a.png')).toBe(false);
+  });
+
+  it('opens through a link that the reader opened', async () => {
+    links.set('Q:\\docs', '\\\\nas.invalid\\s');
+    await access.rememberOpened('Q:\\docs\\a.md');
+    expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(true);
+    expect(await access.mayOpen('\\\\nas.invalid\\s\\a.png')).toBe(true);
+  });
+
+  it('follows a real junction on this computer', async () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'markread-links-')));
+    try {
+      fs.mkdirSync(path.join(root, 'real'));
+      fs.writeFileSync(path.join(root, 'real', 'a.png'), '');
+      fs.symlinkSync(path.join(root, 'real'), path.join(root, 'junction'), 'junction');
+      expect(await access.mayOpen(path.join(root, 'junction', 'a.png'))).toBe(true);
+      expect(asked).toContain(path.join(root, 'real', 'a.png'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

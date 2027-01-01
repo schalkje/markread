@@ -111,8 +111,8 @@ describe('ImageReader with a computer in the network that does not answer', () =
     const from = { documentPath: 'C:\\docs\\doc.md' };
     expect(await reader.read('//nas/share/a.png', from)).toBeNull(); // The reader opened nothing there
     expect(asked).toEqual([]);
-    rememberOpened('//silent/badge');
-    rememberOpened('//nas/share');
+    await rememberOpened('//silent/badge');
+    await rememberOpened('//nas/share');
     expect(await reader.read('//silent/badge/1.svg', from)).toBeNull();
     expect(await reader.read('//SILENT/badge/2%20b.svg', from)).toBeNull();
     expect(await reader.read('//nas/share/a.png', from)).toBe('data:');

@@ -35,9 +35,9 @@ describe('mayRead', () => {
     expect(access.mayRead('\\\\server\\x\\a.png')).toBe(false);
   });
 
-  it('reads from a computer that the reader opened something from', () => {
-    access.rememberOpened('\\\\Server\\docs\\a.md');
-    access.rememberOpened('\\\\?\\GLOBALROOT\\x');
+  it('reads from a computer that the reader opened something from', async () => {
+    await access.rememberOpened('\\\\Server\\docs\\a.md');
+    await access.rememberOpened('\\\\?\\GLOBALROOT\\x');
     expect(access.mayRead('//server/other/a.png')).toBe(true);
     expect(access.mayRead('//server.example/other/a.png')).toBe(false);
     expect(access.mayRead('//server/../other/a.png')).toBe(false);
@@ -59,8 +59,8 @@ describe.runIf(process.platform === 'win32')('mayLoadFileUrl', () => {
     ['file://./UNC/server/share/a.png', false],
   ])('%s: %s', (url, expected) => expect(access.mayLoadFileUrl(url)).toBe(expected));
 
-  it('loads from a computer that was opened', () => {
-    access.rememberOpened('//server/docs');
+  it('loads from a computer that was opened', async () => {
+    await access.rememberOpened('//server/docs');
     expect(access.mayLoadFileUrl('file://server/share/a.png')).toBe(true);
     expect(access.mayLoadFileUrl('file://other/share/a.png')).toBe(false);
   });

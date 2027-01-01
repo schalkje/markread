@@ -27,7 +27,8 @@ Images enhance documentation with visual content.
 ## Images on a Network Share
 
 MarkRead loads an image from another computer in the network, such as `//server/share/image.png`, only when
-you opened a file or folder on that same computer. Otherwise a document from somebody else could make
+you opened a file or folder on that computer by the same name (`server`). A drive letter for the share, or the
+IP address of the computer, is another name. Without this rule a document from somebody else could make
 Windows sign in to a computer of theirs. The place of the image then says that it was not loaded.
 
 ## Image Sizing
