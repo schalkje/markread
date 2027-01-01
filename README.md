@@ -144,7 +144,6 @@ MarkRead is built with modern, reliable technologies:
 - **markdown-it 14.1** - Fast, extensible Markdown processor
 - **Highlight.js 11.11** - Syntax highlighting for code blocks
 - **Mermaid 11.12** - Diagram and flowchart rendering
-- **Chokidar 5.0** - File system watching
 
 ## 🤝 Contributing
 

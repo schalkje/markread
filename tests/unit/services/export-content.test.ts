@@ -68,12 +68,9 @@ describe('ImageReader', () => {
     expect(await readImage('plain.png', 'page')).toBeNull();
   });
 
-  // The server name "." is this computer, which gives a network path without a network
-  it.runIf(process.platform === 'win32')('reads an image on a network share', async () => {
-    const share = `//./${slashes(path.join(root, 'my image.png'))}`;
-    for (const src of [share, encodeURI(share), `file:${share}`, `file:///${share}`]) {
-      expect(await readImage(src, source)).toBe(data('my image.png'));
-    }
+  it.runIf(process.platform === 'win32')('reads no image by a path for devices', async () => {
+    const file = `//./${slashes(path.join(root, 'my image.png'))}`;
+    for (const src of [file, encodeURI(file), `file:${file}`, `file:///${file}`]) expect(await readImage(src, source)).toBeNull();
   });
 
   it('gives an SVG its own type', async () => {

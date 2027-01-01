@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+### Security
+- Opening a folder no longer looks up where the links in it go, which could contact another computer in the network. An image behind an unusual link that MarkRead cannot read is not loaded, unless you opened something through that link.
+- A document can no longer hide such a link by writing the path of an image in an unusual way, such as a folder name with a colon. Version 0.10.0 still loaded those.
+
 ## [0.10.0] - 2027-01-01
 
 ### Security

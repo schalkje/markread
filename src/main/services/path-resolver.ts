@@ -7,7 +7,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { decodeLinkPath } from '../../shared/utils/link-paths';
-import { mayOpen } from './network-access';
+import { isPlain, mayOpen } from './network-access';
 
 export interface ResolvedLinkPath {
   success: boolean;
@@ -58,6 +58,8 @@ export async function resolveLinkPath(basePath: string, relativePath: string): P
     }
 
     if (!await mayOpen(absolutePath)) {
+      // A name such as `a.png:1` or `a.png ` on this computer is a mistake, not another computer
+      if (!absolutePath.startsWith('\\\\') && !isPlain(absolutePath)) continue;
       return { success: false, isRefused: true, error: 'The file is on another computer in the network' };
     }
 
@@ -72,7 +74,7 @@ export async function resolveLinkPath(basePath: string, relativePath: string): P
   }
 
   if (!chosen) {
-    return { success: false, error: 'Empty path' };
+    return { success: false, error: 'No file can have this name' };
   }
 
   if (chosen.exists && chosen.isDirectory) {
