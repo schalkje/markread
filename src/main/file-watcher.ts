@@ -46,8 +46,9 @@ class FolderWatcher {
     private onError: (error: Error) => void,
   ) {
     this.watcher = watch(folder, { recursive: true });
-    // Without a name, Windows had more changes than it could tell
-    this.watcher.on('change', (type, name) => this.notice(type, name === null ? '' : String(name)));
+    // Without a name, Windows had more changes than it could tell. In a whole drive, most names
+    // start with a backslash.
+    this.watcher.on('change', (type, name) => this.notice(type, String(name ?? '').replace(/^[\\/]+/, '')));
     this.watcher.on('error', (error) => this.fail(error));
     this.work = this.list('').then(async (listing) => {
       if (listing) this.files = await this.findFiles('', listing);

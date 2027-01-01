@@ -117,6 +117,11 @@ describe.runIf(process.platform === 'win32')('resolveLinkPath to another compute
     });
 
   it('refuses it also in a document whose name in a repository looks like a path there', async () => {
+    for (const src of ['a.md:42', 'a.png%20', 'etc.']) {
+      const result = await resolveLinkPath(basePath, src);
+      expect(result.success).toBe(false);
+      expect(result.isRefused).toBeUndefined();
+    }
     expect(await resolveLinkPath('\\\\blocked.invalid\\share\\a.md', 'x.png')).toMatchObject({ isRefused: true });
   });
 });

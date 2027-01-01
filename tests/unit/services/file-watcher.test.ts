@@ -121,6 +121,16 @@ describe.runIf(process.platform === 'win32')('startWatching', () => {
     expect(sent).toEqual(['add new\\x.md']);
   });
 
+  it('follows a whole drive, where names start with a backslash', async () => {
+    await start();
+    fs.writeFileSync(at('sub', 'a.md'), 'longer');
+    watchers.at(-1)!.emit('change', 'change', '\\sub\\a.md');
+    await vi.waitFor(() => expect(sent).toContain('change sub\\a.md'), 8000);
+    watchers.at(-1)!.emit('change', 'rename', '\\sub\\a.md');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(sent).toEqual(['change sub\\a.md']);
+  });
+
   it('gives an error, and does not fail, for a folder that cannot be watched', async () => {
     await start(path.join(root, 'not there'));
     expect(sent).toEqual(['file:watchError']);

@@ -172,7 +172,7 @@ export function mayRead(filePath: string): boolean {
  * `folder:$I30` is another way to write `folder`. `\\.\C:\` and `\\?\C:\` have rules of their own.
  * In all of those a link can hide from `readlink`, and no ordinary path needs them.
  */
-function isPlain(filePath: string): boolean {
+export function isPlain(filePath: string): boolean {
   if (process.platform !== 'win32') return true;
   const { root } = path.parse(filePath);
   return /^([a-z]:\\|\\\\[^\\?.])/i.test(root)
