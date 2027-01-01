@@ -1,24 +1,17 @@
 /**
- * File Watcher Service
- * Task: T107
+ * Follows the Markdown files in an open folder, and tells the window when one changes.
  *
- * Implements file watching with chokidar v5 for monitoring markdown files
- * Sends events to renderer when files change
+ * Windows itself watches the whole folder (`fs.watch` with `recursive`) and does not go through
+ * the links in it. Nothing here may do that either: a link can lead to another computer in the
+ * network, and looking there is enough to make Windows sign in (issue #57). Whether something is
+ * a link comes from the listing of its folder only. `lstat` goes through a link that Node cannot
+ * read, so it is only for a name that the listing gives as a file.
  */
 
-import { BrowserWindow } from 'electron';
+import { watch, type FSWatcher } from 'fs';
+import { lstat, readdir } from 'fs/promises';
 import * as path from 'path';
-
-// Dynamic import for chokidar (ES Module)
-let chokidar: any = null;
-async function getChokidar() {
-  if (!chokidar) {
-    chokidar = await import('chokidar');
-  }
-  return chokidar;
-}
-
-type FSWatcher = any; // Will be from chokidar.FSWatcher
+import type { BrowserWindow } from 'electron';
 
 export interface FileWatcherConfig {
   watcherId: string;
@@ -28,217 +21,178 @@ export interface FileWatcherConfig {
   debounceMs: number;
 }
 
-interface ActiveWatcher {
-  watcher: FSWatcher;
-  config: FileWatcherConfig;
-}
+type EventType = 'add' | 'change' | 'unlink';
+type Listing = Map<string, 'file' | 'folder'>;
 
-// Map of watcher ID to active watcher instances
-const activeWatchers = new Map<string, ActiveWatcher>();
+const SKIPPED = new Set(['node_modules', '.git', 'dist', 'out', '.vscode', '.idea']);
+const isMarkdown = (name: string): boolean => /\.(md|markdown)$/i.test(name);
+const isSkipped = (name: string): boolean => name.split(path.sep).some((part) => SKIPPED.has(part));
 
-/**
- * T107: Start watching a folder for file changes
- */
-export async function startWatching(
-  config: FileWatcherConfig,
-  window: BrowserWindow
-): Promise<void> {
-  // Stop existing watcher if already watching this ID
-  if (activeWatchers.has(config.watcherId)) {
-    await stopWatching(config.watcherId);
+/** Paths in this class start at the folder; '' is the folder itself */
+class FolderWatcher {
+  private watcher: FSWatcher;
+  /** The Markdown files in the folder, each with what tells that it changed */
+  private files = new Map<string, string>();
+  private timers = new Map<string, NodeJS.Timeout>();
+  /** What to look at again */
+  private waiting = new Set<string>();
+  private work: Promise<void>;
+  private isClosed = false;
+
+  constructor(
+    private folder: string,
+    private delay: number,
+    private onEvent: (type: EventType, filePath: string) => void,
+    private onError: (error: Error) => void,
+  ) {
+    this.watcher = watch(folder, { recursive: true });
+    // Without a name, Windows had more changes than it could tell
+    this.watcher.on('change', (type, name) => this.notice(type, name === null ? '' : String(name)));
+    this.watcher.on('error', (error) => this.fail(error));
+    this.work = this.list('').then(async (listing) => {
+      if (listing) this.files = await this.findFiles('', listing);
+    });
   }
 
-  try {
-    // Get chokidar with dynamic import
-    const { watch } = await getChokidar();
+  close(): void {
+    this.isClosed = true;
+    this.watcher.close();
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
 
-    // Configure chokidar watcher
-    // Watch the entire folder, filter by extension in event handlers
-    // Use native path separators (don't normalize to forward slashes on Windows)
-    console.log('[file-watcher] Creating watcher with config:', {
-      folderPath: config.folderPath,
-      watchingEntireFolder: true,
-      ignorePatterns: config.ignorePatterns,
-    });
+  private fail(error: Error): void {
+    if (this.isClosed) return;
+    this.close();
+    this.onError(error);
+  }
 
-    const watcher = watch(config.folderPath, {
-      // Use function for more precise ignore control
-      ignored: (path: string, stats?: any) => {
-        const pathPart = path.split(/[\\/]/).pop() || '';
+  /** Wait until nothing happens to this path any more, and then look at it */
+  private notice(type: string, name: string): void {
+    // A folder "changes" with everything in it, which has events of its own
+    if (this.isClosed || isSkipped(name) || (name && type === 'change' && !isMarkdown(name))) return;
+    clearTimeout(this.timers.get(name));
+    this.timers.set(name, setTimeout(() => {
+      this.timers.delete(name);
+      this.waiting.add(name);
+      if (this.waiting.size === 1) this.work = this.work.then(() => this.look()).catch((error) => this.fail(error));
+    }, this.delay));
+  }
 
-        // Block specific directories
-        if (['node_modules', '.git', 'dist', 'out', '.vscode', '.idea'].includes(pathPart)) {
-          return true; // Ignore these directories
-        }
+  private async look(): Promise<void> {
+    const names = [...this.waiting];
+    this.waiting.clear();
+    if (this.isClosed) return;
 
-        // If we have stats, check if it's a directory
-        if (stats) {
-          if (stats.isDirectory()) {
-            return false; // Allow all other directories
-          }
-          // It's a file - only watch markdown files
-          return !/\.(md|markdown)$/i.test(path);
-        }
-
-        // No stats provided - allow it to be scanned (chokidar will call again with stats)
-        return false;
-      },
-      persistent: true,
-      ignoreInitial: false, // MUST be false so chokidar scans and adds files to watch list
-      awaitWriteFinish: {
-        stabilityThreshold: config.debounceMs,
-        pollInterval: 100,
-      },
-    });
-
-    // Track when watcher is ready to avoid sending events for initial scan
-    let isReady = false;
-
-    // Log when watcher is ready
-    watcher.on('ready', () => {
-      isReady = true;
-      const watched = watcher.getWatched();
-      // Count total markdown files being watched
-      let totalFiles = 0;
-      Object.values(watched).forEach((files: any) => {
-        totalFiles += files.length;
-      });
-      console.log(`[file-watcher] Watcher ready, watching ${totalFiles} markdown files in ${Object.keys(watched).length} directories`);
-    });
-
-    // Debounce helper
-    const debounceTimers = new Map<string, NodeJS.Timeout>();
-
-    const sendEvent = (eventType: 'add' | 'change' | 'unlink', filePath: string) => {
-      // T109: Send file:changed events to renderer
-      // filePath from chokidar is now absolute since we're not using cwd
-      const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(config.folderPath, filePath);
-
-      console.log(`[file-watcher] Sending ${eventType} event:`, {
-        watcherId: config.watcherId,
-        receivedPath: filePath,
-        absolutePath: absolutePath,
-        folderPath: config.folderPath
-      });
-
-      window.webContents.send('file:changed', {
-        watcherId: config.watcherId,
-        filePath: absolutePath,
-        eventType,
-        modificationTime: Date.now(),
-      });
-    };
-
-    const debouncedSend = (eventType: 'add' | 'change' | 'unlink', filePath: string) => {
-      // Don't send events during initial scan
-      if (!isReady) {
-        console.log(`[file-watcher] Ignoring ${eventType} event during initial scan: ${filePath}`);
-        return;
+    const listings = new Map<string, Promise<Listing | null>>();
+    if (!await this.list('', listings)) throw new Error('The folder is no longer there');
+    for (const name of names) {
+      const folder = name === '' ? '' : path.dirname(name) === '.' ? '' : path.dirname(name);
+      const kind = name === '' ? 'folder' : (await this.list(folder, listings))?.get(path.basename(name));
+      if (kind === 'file' && isMarkdown(name)) {
+        const isKnown = this.files.has(name);
+        const state = await this.stateOf(name);
+        if (state === null) continue; // It went away again, which gives its own event
+        this.files.set(name, state);
+        this.send(isKnown ? 'change' : 'add', name);
+      } else {
+        const listing = kind === 'folder' ? await this.list(name, listings) : null;
+        this.compare(name, listing ? await this.findFiles(name, listing, listings) : new Map());
       }
+    }
+  }
 
-      const key = `${eventType}:${filePath}`;
+  /** Send what is different in a folder, or for a file that is gone */
+  private compare(name: string, found: Map<string, string>): void {
+    for (const file of [...this.files.keys()]) {
+      if (found.has(file) || (name !== '' && file !== name && !file.startsWith(name + path.sep))) continue;
+      this.files.delete(file);
+      this.send('unlink', file);
+    }
+    for (const [file, state] of found) {
+      const before = this.files.get(file);
+      this.files.set(file, state);
+      if (before === undefined) this.send('add', file);
+      else if (before !== state) this.send('change', file);
+    }
+  }
 
-      // Clear existing timer
-      if (debounceTimers.has(key)) {
-        clearTimeout(debounceTimers.get(key)!);
+  private send(type: EventType, name: string): void {
+    if (!this.isClosed) this.onEvent(type, path.join(this.folder, name));
+  }
+
+  /**
+   * The files and folders in a folder, without links; null when it is not there, or is a link
+   * itself. Every folder above it is looked up in the same way.
+   */
+  private list(folder: string, known = new Map<string, Promise<Listing | null>>()): Promise<Listing | null> {
+    let listing = known.get(folder);
+    if (!listing) known.set(folder, listing = this.readList(folder, known));
+    return listing;
+  }
+
+  private async readList(folder: string, known: Map<string, Promise<Listing | null>>): Promise<Listing | null> {
+    if (folder !== '') {
+      const parent = path.dirname(folder) === '.' ? '' : path.dirname(folder);
+      if ((await this.list(parent, known))?.get(path.basename(folder)) !== 'folder') return null;
+    }
+    const entries = await readdir(path.join(this.folder, folder), { withFileTypes: true }).catch(() => null);
+    return entries && new Map(entries.flatMap((entry): [string, 'file' | 'folder'][] =>
+      (entry.isFile() ? [[entry.name, 'file']] : entry.isDirectory() ? [[entry.name, 'folder']] : [])));
+  }
+
+  private async findFiles(
+    folder: string, listing: Listing, known = new Map([[folder, Promise.resolve<Listing | null>(listing)]]),
+  ): Promise<Map<string, string>> {
+    const found = await Promise.all([...listing].map(async ([entry, kind]): Promise<[string, string][]> => {
+      const name = path.join(folder, entry);
+      if (this.isClosed || SKIPPED.has(entry)) return [];
+      if (kind === 'file') {
+        const state = isMarkdown(entry) ? await this.stateOf(name) : null;
+        return state === null ? [] : [[name, state]];
       }
+      const inner = await this.list(name, known);
+      return inner ? [...await this.findFiles(name, inner, known)] : [];
+    }));
+    return new Map(found.flat());
+  }
 
-      // Set new timer
-      const timer = setTimeout(() => {
-        sendEvent(eventType, filePath);
-        debounceTimers.delete(key);
-      }, config.debounceMs);
-
-      debounceTimers.set(key, timer);
-    };
-
-    // Helper to check if file is markdown (redundant now, but kept for event handlers)
-    const isMarkdownFile = (filePath: string): boolean => {
-      return /\.(md|markdown)$/i.test(filePath);
-    };
-
-    // Watch for file changes (only markdown files due to ignored function)
-    watcher
-      .on('add', (filePath: string) => {
-        // Double-check file extension (should already be filtered by ignored function)
-        if (!isMarkdownFile(filePath)) return;
-        console.log(`[file-watcher] File added: ${filePath}`);
-        debouncedSend('add', filePath);
-      })
-      .on('change', (filePath: string) => {
-        // Double-check file extension (should already be filtered by ignored function)
-        if (!isMarkdownFile(filePath)) return;
-        console.log(`[file-watcher] File changed: ${filePath}`);
-        debouncedSend('change', filePath);
-      })
-      .on('unlink', (filePath: string) => {
-        // Double-check file extension (should already be filtered by ignored function)s
-        if (!isMarkdownFile(filePath)) return;
-        console.log(`[file-watcher] File removed: ${filePath}`);
-        debouncedSend('unlink', filePath);
-      })
-      .on('error', (error: Error) => {
-        console.error(`[file-watcher] Watcher error for ${config.watcherId}:`, error);
-        window.webContents.send('file:watchError', {
-          watcherId: config.watcherId,
-          error: error.message,
-        });
-      });
-
-    // Store active watcher
-    activeWatchers.set(config.watcherId, {
-      watcher,
-      config,
-    });
-
-    console.log(`[file-watcher] Started watching folder:`, {
-      watcherId: config.watcherId,
-      folderPath: config.folderPath,
-      filePatterns: config.filePatterns,
-      ignorePatterns: config.ignorePatterns,
-      debounceMs: config.debounceMs
-    });
-  } catch (error: any) {
-    console.error(`Failed to start watcher ${config.watcherId}:`, error);
-    throw error;
+  /** Changes when the file does; null when it is gone. Only for a name that a listing gives as a file. */
+  private async stateOf(name: string): Promise<string | null> {
+    const info = await lstat(path.join(this.folder, name)).catch(() => null);
+    return info && `${info.mtimeMs} ${info.size}`;
   }
 }
 
-/**
- * T107: Stop watching a folder
- */
+const activeWatchers = new Map<string, FolderWatcher>();
+
+/** Start watching a folder for file changes */
+export async function startWatching(config: FileWatcherConfig, window: BrowserWindow): Promise<void> {
+  const { watcherId, folderPath, debounceMs } = config;
+  await stopWatching(watcherId);
+
+  const send = (channel: string, data: object) => {
+    if (!window.isDestroyed()) window.webContents.send(channel, { watcherId, ...data });
+  };
+  activeWatchers.set(watcherId, new FolderWatcher(
+    folderPath,
+    debounceMs,
+    (eventType, filePath) => send('file:changed', { filePath, eventType, modificationTime: Date.now() }),
+    (error) => {
+      console.error(`[file-watcher] ${folderPath} is not watched any more:`, error);
+      activeWatchers.delete(watcherId);
+      send('file:watchError', { error: error.message });
+    },
+  ));
+}
+
+/** Stop watching a folder */
 export async function stopWatching(watcherId: string): Promise<void> {
-  const activeWatcher = activeWatchers.get(watcherId);
-
-  if (!activeWatcher) {
-    console.warn(`Watcher ${watcherId} not found`);
-    return;
-  }
-
-  try {
-    await activeWatcher.watcher.close();
-    activeWatchers.delete(watcherId);
-    console.log(`Stopped watching: ${watcherId}`);
-  } catch (error: any) {
-    console.error(`Error stopping watcher ${watcherId}:`, error);
-    throw error;
-  }
+  activeWatchers.get(watcherId)?.close();
+  activeWatchers.delete(watcherId);
 }
 
-/**
- * Stop all active watchers (called on app quit)
- */
+/** Stop all active watchers (called on app quit) */
 export async function stopAllWatchers(): Promise<void> {
-  const watcherIds = Array.from(activeWatchers.keys());
-
-  await Promise.all(
-    watcherIds.map((id) => stopWatching(id))
-  );
-}
-
-/**
- * Get list of active watcher IDs
- */
-export function getActiveWatchers(): string[] {
-  return Array.from(activeWatchers.keys());
+  await Promise.all([...activeWatchers.keys()].map(stopWatching));
 }
