@@ -8,6 +8,7 @@
   box-sizing: border-box;
   max-height: calc(100vh - 8px);
   overflow-y: auto;
+  -webkit-app-region: no-drag; /* It can lie over the title bar */
   z-index: 99999;
   background: var(--color-surface-2, #ffffff);
   border: 1px solid var(--color-border, #d0d7de);
