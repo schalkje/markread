@@ -34,6 +34,8 @@ describe('createLinkCopy', () => {
     expect(copyOf(LINK, 'viewBox="0 0 9 9" width="100vw"')).not.toBeNull();
     expect(copyOf(`<style>@font-face { font-family: f; src: url(data:font/woff2;base64,AA5Vh+3vb/) }</style>${LINK}`)).not.toBeNull();
     expect(copyOf(`<g id="5vh" class="a 5vw"/>${LINK}`)).not.toBeNull();
+    // The diagram that draw.io adds, and notes of other programs
+    expect(copyOf(LINK, 'viewBox="0 0 9 9" style="font-size: 20px" content="a 5Vh+3vb/ 2rem" xmlns:n="urn:n" n:width="5vw"')).not.toBeNull();
     expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="10" y="5px"/>`)).not.toBeNull();
     expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="50%"/>`)).toBeNull();
     expect(copyOf(`<rect width="50vw"/>${LINK}`)).toBeNull();

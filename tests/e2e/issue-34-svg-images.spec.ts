@@ -746,8 +746,10 @@ test('AC1: an image has no links when their place is not sure', async () => {
 test('AC1: an SVG in a box that scrolls stays inside it', async () => {
   write(path.join(docs, 'images', 'tall.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="900"><a href="top.md"><rect width="400" height="100"/></a><a href="low.md"><rect y="300" width="400" height="600"/></a></svg>');
   await openFolder('# Readme\n\n<div class="box" style="overflow: auto; height: 200px"><img alt="tall" src="images/tall.svg"></div>\n\n[below](below.md)\n');
+  await expect.poll(() => image('tall').evaluate((img: HTMLImageElement) => img.naturalHeight)).toBe(900);
   const box = (await viewer().locator('.box').boundingBox())!;
   await page.mouse.move(box.x + 50, box.y + 50);
+  await expect(page.locator('.svg-links')).toBeAttached();
   await settle();
   await page.mouse.move(box.x + 53, box.y + 50);
   await expect(preview()).toContainText('top.md');

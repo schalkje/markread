@@ -14,7 +14,7 @@ import createDOMPurify from 'dompurify';
 import { listenForLinks, type LinkSource } from './follow-link';
 
 /** Larger ones stay an image without links, to keep the page fast */
-const MAX_LENGTH = 5 * 1024 * 1024;
+export const MAX_LENGTH = 5 * 1024 * 1024;
 const MAX_ELEMENTS = 10000;
 /** Elements times the selectors of all style rules */
 const MAX_MATCHES = 3000000;
@@ -58,14 +58,18 @@ const loads = (css: string): boolean => css.includes('\\') || canLoad(css);
 /** What looks at the size of the image; in the copy it would look at that of the window */
 const SIZE_OF_WINDOW = /\d([sld]?v|cq)(w|h|i|b|min|max)\b/i;
 const SIZE_IN_CONDITION = /width|height|orientation|aspect-ratio/i;
-/** Attributes with a text or a name, in which such a size says nothing */
-const NO_SIZE = /^(id|class|href|d|title|lang|data-.*|aria-.*|on.*)$/i;
+/** The attributes that can have a size. Another can hold any text, such as the diagram that draw.io adds to its root. */
+const HAS_SIZE = new RegExp(`^(${[
+  'style', '[xy][12]?', 'width', 'height', '[cfd][xy]', 'r[xy]?', 'fr', 'ref[XY]', 'marker(Width|Height)', 'offset', 'startOffset',
+  'transform(-origin)?', 'font(-size)?', '(letter|word)-spacing', 'kerning', 'baseline-shift', 'textLength', 'stroke-(width|dash.*)',
+  'clip-path', 'mask', 'filter',
+].join('|')})$`);
 /** Without the data of a font or a picture, which can hold any text */
 const withoutData = (css: string): string => css.replace(/url\([^()]*\)|"[^"]*"|'[^']*'/g, ' ');
 const dependsOnSize = (element: Element, isRoot: boolean): boolean =>
   (element.localName === 'style' && (SIZE_OF_WINDOW.test(withoutData(element.textContent ?? ''))
     || SIZE_IN_CONDITION.test(element.getAttribute('media') ?? '')))
-  || Array.from(element.attributes).some(({ localName, value }) => !NO_SIZE.test(localName)
+  || Array.from(element.attributes).some(({ namespaceURI, localName, value }) => !namespaceURI && HAS_SIZE.test(localName)
     // The image already has the size of the root
     && !(isRoot && /^(width|height)$/.test(localName)) && SIZE_OF_WINDOW.test(withoutData(value)));
 
@@ -281,7 +285,8 @@ function isInPlace(root: Element, rules: CSSRule[]): boolean {
 
   // `rem` is the size of the text of the root: of the SVG there, and of the page in the copy
   const usesRem = elements.some((element) => /\drem\b/i.test(withoutData(
-    `${element.localName === 'style' ? element.textContent : ''} ${Array.from(element.attributes).map(({ value }) => value).join(' ')}`
+    `${element.localName === 'style' ? element.textContent : ''} ${Array.from(element.attributes)
+      .map(({ localName, value }) => (HAS_SIZE.test(localName) ? value : '')).join(' ')}`
   )));
   return !usesRem || !(ofRoot.some(setsFontSize) || !['', '16', '16px'].includes(root.getAttribute('font-size') ?? ''));
 }

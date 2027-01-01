@@ -4,6 +4,7 @@
 
 import { getImageName, getImageType, isSvgFile, pathOfMdFileUrl } from '@shared/utils/images';
 import { getClipboardService } from './ClipboardService';
+import { MAX_LENGTH } from './svg-links';
 
 /** The largest side of a picture that is made of an image */
 const MAX_SIDE = 8192;
@@ -21,7 +22,9 @@ export async function readImage(src: string): Promise<string> {
 
 /** The text of an SVG. Chromium draws one in UTF-8 or UTF-16, and no other. */
 function readText(dataUrl: string): string {
-  const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.charCodeAt(0));
+  const data = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
+  const bytes = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i);
   const mark = `${bytes[0]} ${bytes[1]}`;
   return new TextDecoder(mark === '255 254' ? 'utf-16le' : mark === '254 255' ? 'utf-16be' : 'utf-8').decode(bytes);
 }
@@ -120,5 +123,7 @@ export function openImageInTab(src: string, folderId?: string | null): void {
 export async function readSvgText(src: string): Promise<string | null> {
   const filePath = pathOfMdFileUrl(src);
   if (!filePath || !isSvgFile(filePath)) return null;
-  return readText(await readImage(src));
+  const dataUrl = await readImage(src);
+  // This is done for every image that loads. Base64 takes four characters for three bytes
+  return dataUrl.length * 0.75 > MAX_LENGTH + 100 ? null : readText(dataUrl);
 }
