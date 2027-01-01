@@ -65,16 +65,27 @@ The sidebar provides a hierarchical view of all files in your opened folder:
 
 **Folder Operations**
 - Right-click folder → Options:
-  - Expand All
-  - Collapse All
-  - Reveal in Explorer
+  - View Folder
+  - Open as New Folder
+  - Open in New Window
+  - Export Folder to PDF
+  - Copy Relative Path
+  - Copy Absolute Path
+  - Open in Windows Explorer
 
 **File Operations**
 - Right-click file → Options:
+  - Open
   - Open in New Tab
-  - Copy Path
-  - Reveal in Explorer
-  - Copy Link Reference
+  - Open in New Window
+  - Export to PDF
+  - Copy Relative Path
+  - Copy Absolute Path
+  - Open in Windows Explorer
+
+A relative path starts at the open folder and has `/` between its parts, so you can use it in a link.
+Windows Explorer opens with the file or folder selected. A file of a connected repository is not on
+your computer, so it has only Copy Relative Path.
 
 ## Link Navigation
 

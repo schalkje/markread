@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Buttons on images**: hold the mouse over an image to copy it as PNG, save it, or open it in its own tab with zoom and dragging. An SVG can also be saved as PNG.
 - **Links in SVG images** can be clicked, and show their address, like the links in a Mermaid diagram.
+- **Copy Relative Path**, **Copy Absolute Path** and **Open in Windows Explorer** in the context menu of files, folders and tabs. A relative path starts at the open folder.
 
 ### Fixed
 - **Reveal in Sidebar** no longer crashes the application. It activates the tab, opens the folders above the file, and selects and scrolls to it, also when the file belongs to another open folder.
@@ -21,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **PDF export** embeds images whose name or folder contains spaces or other special characters. When an image or a diagram could not be included, the dialog after the export names it and the document it is in.
 - **Links in Mermaid diagrams** open the document they point to, at its heading, instead of a web page inside MarkRead. They also work when the diagram is in its own tab.
 - A link that opens a document in a new tab goes to its heading, also when the document was not open yet.
+- **Reveal in File Explorer** (`Ctrl+Alt+R`) shows the file of the active tab. It did nothing before.
+- The context menu of files, folders and tabs stays inside the window.
 
 ### Changed
 - **A link to an SVG file** shows the drawing in its own tab, instead of its text without colours.

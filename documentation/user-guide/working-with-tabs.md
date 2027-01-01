@@ -131,12 +131,15 @@ Right-click any tab to see options:
 | Option | Description |
 |--------|-------------|
 | Close | Close this tab |
-| Close Others | Close all except this tab |
-| Close to Right | Close all tabs to the right |
-| Reopen Closed | Reopen recently closed tab |
-| Copy Path | Copy file path to clipboard |
+| Duplicate | Open the same file in another tab |
 | Reveal in Sidebar | Highlight file in sidebar |
-| Open in Explorer | Open file location in Windows Explorer |
+| Move to New Window | Move this tab to its own window |
+| Copy Relative Path | Copy the path from the open folder; not for a file outside the open folders |
+| Copy Absolute Path | Copy the full path |
+| Open in Windows Explorer | Show the file in Windows Explorer |
+
+The last three are not there for the tab of a diagram or an image. A file of a connected repository has
+only Copy Relative Path.
 
 ### Tab States and Indicators
 

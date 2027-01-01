@@ -8,6 +8,10 @@
  */
 
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import type { ItemPaths } from '@shared/utils/file-paths';
+import { useMenuPosition } from '../../hooks/useMenuPosition';
+import { PathMenuItems } from '../PathMenuItems';
 import './FileTreeContextMenu.css';
 
 export interface FileTreeContextMenuProps {
@@ -15,6 +19,8 @@ export interface FileTreeContextMenuProps {
   type: 'file' | 'folder';
   /** Path to the file or folder */
   path: string;
+  /** Issue #35: what can be copied and shown of that path */
+  paths: ItemPaths;
   /** X position for menu */
   x: number;
   /** Y position for menu */
@@ -43,6 +49,7 @@ export interface FileTreeContextMenuProps {
 export const FileTreeContextMenu: React.FC<FileTreeContextMenuProps> = ({
   type,
   path,
+  paths,
   x,
   y,
   onOpen,
@@ -55,6 +62,7 @@ export const FileTreeContextMenu: React.FC<FileTreeContextMenuProps> = ({
   onHide,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const position = useMenuPosition(menuRef, x, y);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -114,11 +122,12 @@ export const FileTreeContextMenu: React.FC<FileTreeContextMenuProps> = ({
     onHide();
   };
 
-  return (
+  // Over the whole page: inside the sidebar or the tab bar, the title bar would lie over it
+  return createPortal(
     <div
       ref={menuRef}
       className="file-tree-context-menu"
-      style={{ left: `${x}px`, top: `${y}px` }}
+      style={position}
       data-testid="file-tree-context-menu"
     >
       {type === 'file' && (
@@ -208,7 +217,11 @@ export const FileTreeContextMenu: React.FC<FileTreeContextMenuProps> = ({
           </button>
         </>
       )}
-    </div>
+
+      {(paths.relative || paths.absolute) && <div className="file-tree-context-menu__separator" />}
+      <PathMenuItems paths={paths} menuClass="file-tree-context-menu" onHide={onHide} />
+    </div>,
+    document.body
   );
 };
 

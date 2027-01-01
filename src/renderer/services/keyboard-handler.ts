@@ -13,6 +13,9 @@ type KeyboardShortcutHandler = (event: KeyboardEvent) => void | Promise<void>;
 interface KeyboardShortcut {
   id: string;
   keys: string[];
+  // The physical key, for a Ctrl+Alt shortcut: where that types a character, such as ® on
+  // US-International, Windows reports it as AltGr with that character (issue #35)
+  code?: string;
   ctrlKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
@@ -127,6 +130,13 @@ class KeyboardHandlerService {
         continue;
       }
 
+      if (this.isTypedAsAltGr(shortcut, event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        shortcut.handler(event);
+        break;
+      }
+
       // Check modifier keys
       if (shortcut.ctrlKey !== undefined && event.ctrlKey !== shortcut.ctrlKey) {
         continue;
@@ -154,6 +164,15 @@ class KeyboardHandlerService {
       }
     }
   };
+
+  /** In a text field the character is typed */
+  private isTypedAsAltGr(shortcut: KeyboardShortcut, event: KeyboardEvent): boolean {
+    const target = event.target;
+    return shortcut.code !== undefined && event.code === shortcut.code
+      && shortcut.ctrlKey === true && shortcut.altKey === true && event.shiftKey === (shortcut.shiftKey ?? false)
+      && event.getModifierState('AltGraph')
+      && !(target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)));
+  }
 
   /**
    * Enter chord mode (waiting for second key)
@@ -600,6 +619,7 @@ export function registerFileShortcuts(callbacks: {
   onOpenFile: () => void;
   onOpenFolder: () => void;
   onCloseAll: () => void;
+  onRevealInExplorer: () => void;
 }): void {
   // Open File: Ctrl+O (altKey: false so Ctrl+Alt+O stays free for the outline, issue #25)
   keyboardHandler.register({
@@ -638,6 +658,20 @@ export function registerFileShortcuts(callbacks: {
     },
     description: 'Close all tabs and folders',
   });
+
+  // Issue #35: Show the file of the active tab in Windows Explorer: Ctrl+Alt+R
+  keyboardHandler.register({
+    id: 'file.revealInExplorer',
+    keys: ['r', 'R'],
+    code: 'KeyR',
+    ctrlKey: true,
+    altKey: true,
+    shiftKey: false,
+    handler: () => {
+      callbacks.onRevealInExplorer();
+    },
+    description: 'Reveal in File Explorer',
+  });
 }
 
 /**
@@ -647,6 +681,7 @@ export function unregisterFileShortcuts(): void {
   keyboardHandler.unregister('file.open');
   keyboardHandler.unregister('file.openFolder');
   keyboardHandler.unregister('file.closeAll');
+  keyboardHandler.unregister('file.revealInExplorer');
 }
 
 /**

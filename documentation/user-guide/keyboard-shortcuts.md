@@ -24,6 +24,7 @@ Complete reference of all keyboard shortcuts in MarkRead. All shortcuts are cust
 | Open folder | `Ctrl+Shift+O` |
 | Open repository | `Ctrl+R` |
 | Copy file path | `Ctrl+Shift+C` |
+| Show the file in Windows Explorer | `Ctrl+Alt+R` |
 | Refresh | `F5` or `Ctrl+Shift+R` |
 
 ## Tab Management
