@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+## [0.10.0] - 2027-01-01
+
 ### Added
 - **Buttons on images**: hold the mouse over an image to copy it as PNG, save it, or open it in its own tab with zoom and dragging. An SVG can also be saved as PNG.
 - **Links in SVG images** can be clicked, and show their address, like the links in a Mermaid diagram.
