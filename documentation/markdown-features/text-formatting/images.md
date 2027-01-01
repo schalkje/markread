@@ -64,9 +64,9 @@ new tab.
 
 This works for SVG files on your computer of up to 5 MB and 10,000 shapes, not for an SVG from the web. A label that is written as HTML
 in the SVG, as draw.io does, cannot be clicked itself, but the shape around it can. An SVG has
-no links when their place is not certain: with styles that depend on its own width or height, without any size
-of its own, or with an `object-fit` style in the document. Scripts, animations and
-anything the SVG would load from elsewhere never run.
+no links when their place is not certain, for example when it has shapes that move, styles that depend on its own
+width or height, or no size of its own, or when the document turns or crops it. Scripts and anything the SVG would
+load from elsewhere never run.
 
 ## Supported Formats
 

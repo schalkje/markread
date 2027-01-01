@@ -520,9 +520,12 @@ const LINK_CASES: Record<string, string> = {
   'a font in the SVG': `<style>@font-face { font-family: "Own"; src: url(data:font/woff2;base64,${FONT}) } .own { font: 30px Own, serif }</style>`
     + '<a href="a.md"><text class="own" x="5" y="40">Open WWW iii the guide</text></a><a href="b.md"><text font-family="\'Own\', serif" font-size="30" x="5" y="100">Open WWW iii the guide</text></a>'
     + '<a href="c.md"><text style="font-family: own; font-size: 30px" x="5" y="160">Open WWW iii the guide</text></a>',
+  'a style that looks at data': '<style>[data-hidden] { display: none } [aria-label="b"] { transform: translate(200px, 0) }</style><a data-hidden="1" href="h.md"><rect width="600" height="200"/></a><a href="a.md"><rect aria-label="b" width="150" height="80"/></a>',
+  'lines that move and a style under the mouse': '<style>@keyframes dash { to { stroke-dashoffset: 9 } } path { animation: dash 2s infinite; stroke-dasharray: 5 } a:hover rect { transform: translate(300px, 0) }</style><path d="M0 190H600" stroke="red"/><a href="a.md"><rect width="150" height="150"/></a>',
   'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
 };
 test('AC1: a link is where a browser has it', async () => {
+  test.setTimeout(90000); // Many drawings
   const names = Object.keys(LINK_CASES);
   const source = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">${LINK_CASES[name]}</svg>`;
   names.forEach((name, i) => write(path.join(docs, 'images', `case-${i}.svg`), source(name)));
@@ -685,12 +688,47 @@ test('AC1: a link inside a part that is moved by a style for its id can be click
   await expect(preview()).toContainText('a.md');
 });
 
-test('AC1: an image whose picture is not simply as large as the image has no links', async () => {
+test('AC1: links work in a diagram that Mermaid drew', async () => {
+  await openFolder('# Readme\n\n```mermaid\nflowchart LR\n  one["The first one"] --> two["The second"]\n  click one "a.md"\n  click two "b.md"\n```\n');
+  const drawn = viewer().locator('svg[id^="mermaid"], .mermaid svg').first();
+  await expect(drawn.locator('a')).toHaveCount(2);
+  const text = await drawn.evaluate((svg) => {
+    const { width, height } = svg.getBoundingClientRect();
+    const copy = svg.cloneNode(true) as Element;
+    copy.setAttribute('width', `${width}`);
+    copy.setAttribute('height', `${height}`);
+    return new XMLSerializer().serializeToString(copy);
+  });
+  expect(text).toContain('@keyframes');
+  write(path.join(docs, 'images', 'mermaid.svg'), text);
+  await page.reload();
+  await openFolder('# Readme\n\n![drawn](images/mermaid.svg)\n');
+  const box = await image('drawn').evaluate((img: HTMLImageElement) => ({ width: img.naturalWidth, height: img.naturalHeight }));
+  await moveTo(image('drawn'), { x: box.width * 0.2, y: box.height / 2 });
+  await expect(preview()).toContainText('a.md');
+  await moveTo(image('drawn'), { x: box.width * 0.85, y: box.height / 2 });
+  await expect(preview()).toContainText('b.md');
+});
+
+test('AC1: an image has no links when their place is not sure', async () => {
+  test.setTimeout(90000); // Many drawings
   const link = '<a href="a.md"><rect x="100" y="20" width="100" height="100"/></a>';
   write(path.join(docs, 'images', 'fit.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">${link}</svg>`);
   write(path.join(docs, 'images', 'no-size.svg'), `<svg xmlns="http://www.w3.org/2000/svg">${link}</svg>`);
-  await openFolder('# Readme\n\n<img alt="fit" src="images/fit.svg" style="width: 300px; height: 300px; object-fit: cover">\n\n<img alt="no size" src="images/no-size.svg" width="600">\n\n![plain](images/fit.svg)\n');
-  for (const alt of ['fit', 'no size']) {
+  const other: Record<string, string> = {
+    moves: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>@keyframes m { to { transform: translateX(300px) } } a { animation: m 4s infinite alternate }</style>${link}</svg>`,
+    moved: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" transform="translate(100 20)">${link}</svg>`,
+    counts: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>rect:nth-child(2) { transform: translate(300px, 0) }</style><a href="a.md"><title>t</title><rect width="150" height="80"/></a></svg>',
+    'moved by a style': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>svg { padding: 20px }</style>${link}</svg>`,
+    'style for a use': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>g > use { transform: scale(2) }</style><defs><g id="p">${link}</g></defs><g><use href="#p"/></g></svg>`,
+    'left out': '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>@media screen { [onclick] { display: none } }</style><a onclick="x()" href="a.md"><rect width="600" height="200"/></a></svg>',
+    'rem by a style': '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>:root { font-size: 20px }</style><a href="a.md"><rect x="5rem" y="2rem" width="10rem" height="4rem"/></a></svg>',
+    rem: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" style="font-size: 20px"><a href="a.md"><rect x="5rem" y="2rem" width="10rem" height="4rem"/></a></svg>',
+  };
+  for (const [name, text] of Object.entries(other)) write(path.join(docs, 'images', `${name.replaceAll(' ', '-')}.svg`), text);
+  const others = Object.keys(other).map((name) => `![${name}](images/${name.replaceAll(' ', '-')}.svg)\n\n`).join('');
+  await openFolder('# Readme\n\n' + others + '<img alt="mirrored" src="images/fit.svg" style="transform: scaleX(-1)">\n\n<img alt="fit" src="images/fit.svg" style="width: 300px; height: 300px; object-fit: cover">\n\n<img alt="no size" src="images/no-size.svg" width="600">\n\n![plain](images/fit.svg)\n');
+  for (const alt of [...Object.keys(other), 'mirrored', 'fit', 'no size']) {
     await moveTo(image(alt), { x: 150, y: 70 });
     await settle();
     await expect(page.locator('.image-overlay')).toBeAttached();
@@ -764,6 +802,17 @@ test('AC3: the buttons of a wide image are in sight when the page is zoomed in',
   await page.mouse.move(500, 400);
   await page.mouse.move(503, 400);
   await expect(button('open-tab')).toBeInViewport();
+});
+
+test('AC3: the buttons of a narrow image at the right edge are in sight', async () => {
+  write(path.join(docs, 'images', 'logo.png'), fs.readFileSync(PICTURE));
+  await openFolder(`# Readme\n\n<img alt="logo" src="images/logo.png" align="right" width="120">\n\n${FILLER}`);
+  await moveTo(image('logo'), { x: 600, y: 400 });
+  await expect(button('open-tab')).toBeVisible();
+  const bar = (await page.locator('.image-overlay .diagram-actions').boundingBox())!;
+  const area = await viewer().evaluate((element) => ({ right: element.getBoundingClientRect().left + element.clientWidth, more: element.scrollWidth - element.clientWidth }));
+  expect(bar.x + bar.width).toBeLessThanOrEqual(area.right);
+  expect(area.more).toBe(0);
 });
 
 test('AC4: an SVG with space around it keeps its shape as PNG', async () => {

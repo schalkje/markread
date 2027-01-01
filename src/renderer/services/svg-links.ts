@@ -5,7 +5,8 @@
  * be clicked either. Over the image comes an invisible copy, which catches the mouse.
  *
  * The rule for the copy: it behaves as the SVG does when a browser opens it, so what a click hits is
- * what the reader sees there. All that decides on shape, paint and place stays. The file can come
+ * what the reader sees there. All that decides on shape, paint and place stays. When that cannot be
+ * sure, there is no copy: no links are better than links in the wrong place. The file can come
  * from anyone, so whatever can run, load or reach outside the image is left out.
  */
 
@@ -53,8 +54,8 @@ const canLoad = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
 const loads = (css: string): boolean => css.includes('\\') || canLoad(css);
 
 /** What looks at the size of the image; in the copy it would look at that of the window */
-const DEPENDS_ON_SIZE = /@media[^{]*(width|height|orientation|aspect-ratio)|\d(vw|vh|vi|vb|vmin|vmax)\b/i;
-const SIZE_OF_WINDOW = /(^|[\s,])[-+.\d]+(vw|vh|vi|vb|vmin|vmax)(?=$|[\s,])/i;
+const DEPENDS_ON_SIZE = /@container|@scope|@media[^{]*(width|height|orientation|aspect-ratio)|\d([sld]?v|cq)(w|h|i|b|min|max)\b/i;
+const SIZE_OF_WINDOW = /(^|[\s,])[-+.\d]+([sld]?v|cq)(w|h|i|b|min|max)(?=$|[\s,])/i;
 /** Without the data of a font or a picture, which can hold any text */
 const withoutData = (css: string): string => css.replace(/url\([^)]*\)|"[^"]*"|'[^']*'/g, ' ');
 const dependsOnSize = (element: Element): boolean =>
@@ -67,6 +68,9 @@ const dependsOnSize = (element: Element): boolean =>
 const isOwnPicture = (address: string): boolean => /^\s*data:image\//i.test(address);
 
 const ROOT = 'data-svg-root';
+
+/** On an element of the copy: the number of the element that it is a copy of */
+const ORIGINAL = 'data-svg-original';
 
 const purify = createDOMPurify(window);
 purify.addHook('uponSanitizeElement', (node, data) => {
@@ -158,10 +162,10 @@ function cleanRules(parent: CSSStyleSheet | CSSGroupingRule, fonts: OwnFonts): v
 
 /**
  * The copy is in a shadow tree and not the root of its document: `:root` would not find it, and
- * `:host`, which finds nothing in an SVG, would find the element around it.
+ * `:host`, which finds nothing in an SVG, would find the element around it. An image does not see the mouse.
  */
 const asInOwnDocument = (css: string): string =>
-  css.replace(/:root\b/gi, `[${ROOT}]`).replace(/:host(-context)?\b/gi, ':not(*)');
+  css.replace(/:root\b/gi, `[${ROOT}]`).replace(/:(host(-context)?|hover|active|focus(-within|-visible)?)\b/gi, ':not(*)');
 
 /** The styles of an SVG without what loads something */
 function cleanStyles(css: string, fonts: OwnFonts): string {
@@ -184,9 +188,9 @@ function cleanStyleAttribute(css: string, fonts: OwnFonts): string {
 /**
  * Copy an element with plain names: a file can write `svg:a` for a link and give its address in
  * `xlink:href`, or in another prefix for the same thing. An element that is not known goes with all
- * that is in it.
+ * that is in it. `originals` gets what was copied.
  */
-function copyKnown(from: Element, target: Document, fonts: OwnFonts): SVGElement {
+function copyKnown(from: Element, target: Document, fonts: OwnFonts, originals: Element[]): SVGElement {
   const isOwn = from.localName === 'image'
     && isOwnPicture(from.getAttribute('href') ?? from.getAttributeNS(XLINK, 'href') ?? '');
   const copy = target.createElementNS(SVG, (!isOwn && STAND_IN.get(from.localName)) || from.localName);
@@ -195,7 +199,7 @@ function copyKnown(from: Element, target: Document, fonts: OwnFonts): SVGElement
       if (!from.hasAttribute('href')) copy.setAttribute('href', value);
     } else if (namespaceURI === XML && localName === 'space') {
       copy.setAttributeNS(XML, 'xml:space', value);
-    } else if (!namespaceURI) {
+    } else if (!namespaceURI && localName !== ROOT && localName !== ORIGINAL) {
       copy.setAttribute(localName, localName === 'style' ? cleanStyleAttribute(value, fonts)
         : localName === 'font-family' ? renameFonts(value, fonts) : value);
     }
@@ -205,7 +209,8 @@ function copyKnown(from: Element, target: Document, fonts: OwnFonts): SVGElement
     copy.textContent = cleanStyles(from.textContent ?? '', fonts);
     return copy;
   }
-  if (from.localName === 'foreignObject') return copy;
+  if (from.localName === 'foreignObject') return copy; // It shows nothing, so no style matters
+  copy.setAttribute(ORIGINAL, `${originals.push(from) - 1}`);
   if (from.localName === 'image' && !isOwn) {
     copy.removeAttribute('href');
     copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; fill: #000 !important`);
@@ -216,10 +221,74 @@ function copyKnown(from: Element, target: Document, fonts: OwnFonts): SVGElement
       copy.append(child.textContent ?? '');
     } else if (child instanceof Element && child.namespaceURI === SVG
       && (TAGS.includes(child.localName) || STAND_IN.has(child.localName))) {
-      copy.append(copyKnown(child, target, fonts));
+      copy.append(copyKnown(child, target, fonts, originals));
     }
   }
   return copy;
+}
+
+/** All style rules, also those inside `@media` and the like */
+const allRules = (parent: CSSStyleSheet | CSSGroupingRule): CSSRule[] =>
+  Array.from(parent.cssRules).flatMap((rule) => ('cssRules' in rule ? [rule, ...allRules(rule as CSSGroupingRule)] : [rule]));
+
+/** What can change in an animation without moving anything */
+const STAYS_IN_PLACE = /^(href$|stroke|fill|opacity|color|filter|stop-|flood-|animation-)/;
+/** What a browser does with the whole SVG, and the copy does not: it has the place of the image */
+const MOVES_ROOT = /^(transform|translate|rotate|scale|zoom|offset-.*|margin-.*|padding-.*|border-.*-width)$/;
+const NOTHING = /^(0[a-z]*|0%|none|auto|normal|initial|1)$/;
+
+const moves = (style: CSSStyleDeclaration): boolean =>
+  Array.from(style).some((name) => MOVES_ROOT.test(name) && !NOTHING.test(style.getPropertyValue(name)));
+const setsFontSize = (style: CSSStyleDeclaration): boolean => !['', '16px'].includes(style.getPropertyValue('font-size'));
+
+/** Whether all in the SVG stays where it is, and the whole fills the image */
+function isInPlace(root: Element, rules: CSSRule[]): boolean {
+  const inert = document.implementation.createHTMLDocument('').createElement('div');
+  inert.style.cssText = root.getAttribute('style') ?? '';
+  const ofRoot = [inert.style];
+  for (const rule of rules) {
+    if ('keyText' in rule) {
+      if (!Array.from((rule as CSSKeyframeRule).style).every((name) => STAYS_IN_PLACE.test(name))) return false;
+    } else if ('selectorText' in rule && matching(root.ownerDocument, (rule as CSSStyleRule).selectorText).includes(root)) {
+      ofRoot.push((rule as CSSStyleRule).style);
+    }
+  }
+  if (root.hasAttribute('transform') || ofRoot.some(moves)) return false;
+
+  const elements = [root, ...Array.from(root.querySelectorAll('*'))];
+  if (elements.some(({ localName, attributes }) => /^animate(Transform|Motion)$/.test(localName)
+    || (/^(animate|set)$/.test(localName) && !STAYS_IN_PLACE.test(attributes.getNamedItem('attributeName')?.value ?? '')))) return false;
+
+  // `rem` is the size of the text of the root: of the SVG there, and of the page in the copy
+  const usesRem = elements.some((element) => /\drem\b/i.test(withoutData(
+    `${element.localName === 'style' ? element.textContent : ''} ${Array.from(element.attributes).map(({ value }) => value).join(' ')}`
+  )));
+  return !usesRem || !(ofRoot.some(setsFontSize) || !['', '16', '16px'].includes(root.getAttribute('font-size') ?? ''));
+}
+
+function matching(parent: Document | DocumentFragment, selector: string): Element[] {
+  try {
+    return Array.from(parent.querySelectorAll(selector));
+  } catch {
+    return []; // A browser skips what it does not know
+  }
+}
+
+/**
+ * Whether the styles find the same in the copy as in the file. Some elements and attributes are left
+ * out, and a part that is used elsewhere has another place, so a selector can find more or less.
+ */
+function hasSameStyles(copy: DocumentFragment, originals: Element[], rules: CSSRule[]): boolean {
+  const copies = Array.from(copy.querySelectorAll(`[${ORIGINAL}]`));
+  const originalOf = new Map(copies.map((element) => [element, originals[Number(element.getAttribute(ORIGINAL))]]));
+  return rules.every((rule) => {
+    if (!('selectorText' in rule)) return true;
+    const selector = asInOwnDocument((rule as CSSStyleRule).selectorText);
+    if (selector.includes('&')) return false;
+    const there = new Set(matching(originals[0].ownerDocument, selector.split(`[${ROOT}]`).join(':root')));
+    const here = new Set(matching(copy, selector));
+    return copies.every((element) => here.has(element) === there.has(originalOf.get(element)!));
+  });
 }
 
 const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px)?$/i;
@@ -232,7 +301,6 @@ const OWN_LENGTH = /^\+?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px|pt|pc|cm|mm|in|q|em|ex|
  * is not sure.
  */
 function drawPartsWithLinks(svg: SVGElement): boolean {
-  const styles = Array.from(svg.querySelectorAll('style')).map((style) => style.textContent ?? '');
   // Those of the file: what is drawn below has the same ids, which its styles can name
   const parts = new Map(Array.from(svg.querySelectorAll('[id]')).reverse().map((part) => [part.id, part]));
   const find = (use: Element) => parts.get(use.getAttribute('href')?.trim().slice(1) ?? '');
@@ -249,7 +317,7 @@ function drawPartsWithLinks(svg: SVGElement): boolean {
       if (!['href', 'x', 'y', 'width', 'height'].includes(name)) place.setAttribute(name, value);
     }
     const offset = ['x', 'y'].map((name) => use.getAttribute(name)?.trim() || '0');
-    if (!offset.every((value) => NUMBER.test(value)) || styles.some((style) => /(^|[^-\w.#])use\b/i.test(style))) return false;
+    if (!offset.every((value) => NUMBER.test(value))) return false;
     // Inside the other, which can have a transform in its style
     const moved = svg.ownerDocument.createElementNS(SVG, 'g');
     moved.setAttribute('transform', `translate(${offset.map(parseFloat).join(' ')})`);
@@ -288,7 +356,6 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return null;
   if (drawing.getElementsByTagNameNS(SVG, 'a').length === 0) return null;
   if (drawing.getElementsByTagName('*').length > MAX_ELEMENTS) return null;
-  // No links are better than links in the wrong place
   if (Array.from(drawing.getElementsByTagNameNS(SVG, '*')).some((element) => element !== root && dependsOnSize(element))) return null;
 
   // Without a size and coordinates of its own, a browser does not scale it with the image
@@ -296,16 +363,21 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (!root.getAttribute('viewBox') && !hasOwnSize) return null;
 
   const known = document.implementation.createDocument(SVG, 'svg');
-  const fonts = findFonts(Array.from(drawing.getElementsByTagNameNS(SVG, 'style')));
-  known.replaceChild(copyKnown(root, known, fonts), known.documentElement);
+  const styles = Array.from(drawing.getElementsByTagNameNS(SVG, 'style'));
+  const rules = styles.map((style) => readStyles(style.textContent ?? '')).flatMap((sheet) => (sheet ? allRules(sheet) : []));
+  if (!isInPlace(root, rules)) return null;
+
+  const fonts = findFonts(styles);
+  const originals: Element[] = [];
+  known.replaceChild(copyKnown(root, known, fonts, originals), known.documentElement);
 
   const clean = purify.sanitize(new XMLSerializer().serializeToString(known), {
     ALLOWED_TAGS: [...TAGS], // It changes the list it gets
     ADD_ATTR: [...MORE_ATTRIBUTES],
     ALLOWED_URI_REGEXP: ADDRESS,
     FORBID_ATTR: ['tabindex'],
-    ALLOW_DATA_ATTR: false,
-    ALLOW_ARIA_ATTR: false,
+    ALLOW_DATA_ATTR: true, // A style can look at these
+    ALLOW_ARIA_ATTR: true,
     SANITIZE_DOM: false, // It does not come in the document itself, so its ids cannot hide anything
     RETURN_DOM_FRAGMENT: true,
   });
@@ -313,6 +385,9 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (!copy || !copy.querySelector('a')) return null;
 
   if (!drawPartsWithLinks(copy)) return null;
+  copy.setAttribute(ROOT, '');
+  if (!hasSameStyles(clean, originals, rules)) return null;
+  for (const element of Array.from(clean.querySelectorAll(`[${ORIGINAL}]`))) element.removeAttribute(ORIGINAL);
 
   // The same coordinates as the image has
   if (!copy.getAttribute('viewBox')) {
@@ -322,7 +397,6 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   for (const name of ['x', 'y', 'width', 'height', 'transform']) copy.removeAttribute(name);
   // After the style of the SVG, which can hold the font of the text
   copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; ${ROOT_STYLE}`);
-  copy.setAttribute(ROOT, '');
   fontsOfCopy.set(copy, fonts.faces);
   return copy;
 }

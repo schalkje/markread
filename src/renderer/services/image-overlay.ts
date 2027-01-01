@@ -66,6 +66,18 @@ function visiblePart(box: Box, boxes: HTMLElement[]): Box {
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
+/** Whether the document shows the image upright, and not turned or mirrored */
+function isUpright(image: HTMLElement, container: HTMLElement): boolean {
+  for (let element: HTMLElement | null = image; element && element !== container; element = element.parentElement) {
+    const { transform, rotate, scale } = getComputedStyle(element);
+    if (![rotate, scale].every((value) => !value || value === 'none')) return false;
+    if (!transform || transform === 'none') continue;
+    const { a, b, c, d, is2D } = new DOMMatrix(transform);
+    if (!is2D || b !== 0 || c !== 0 || a <= 0 || d <= 0) return false;
+  }
+  return true;
+}
+
 // Read when an image loads, so that the links fit what it shows, also when the file changes after that
 const copies = new WeakMap<HTMLImageElement, { src: string; text: Promise<string | null>; copy?: Promise<SVGSVGElement | null> }>();
 const read = (image: HTMLImageElement) => {
@@ -163,6 +175,8 @@ export function listenForImages(
         const beside = isAbove || isBelow;
         const areaRight = area.left + container.clientLeft + container.clientWidth;
         bar.style.top = beside ? '' : `${Math.max(0, area.top - box.top) + 8}px`;
+        // From the left of a narrow image, but not past the right edge of the page
+        bar.style.left = box.width < 220 ? `${Math.min(0, areaRight - box.left - bar.offsetWidth - 4)}px` : '';
         bar.style.right = box.width < 220 ? '' : `${Math.max(0, box.left + box.width - areaRight) + (beside ? 0 : 8)}px`;
       }
       if (!image.isConnected) hide();
@@ -199,8 +213,8 @@ export function listenForImages(
     place();
 
     const src = image.currentSrc || image.src;
-    // With another fit, the picture does not fill its element
-    const isFilled = getComputedStyle(image).objectFit === 'fill';
+    // With another fit, the picture does not fill its element, and the links would not turn with it
+    const isFilled = getComputedStyle(image).objectFit === 'fill' && isUpright(image, container);
     (isFilled ? getCopy(image, src) : Promise.resolve(null)).then((copy) => {
       if (copy && current === entry) {
         removeLinks = addLinkCopy(

@@ -34,11 +34,36 @@ describe('createLinkCopy', () => {
     expect(copyOf(`<g id="5vh" class="a 5vw"/>${LINK}`)).not.toBeNull();
     expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="10" y="5px"/>`)).not.toBeNull();
     expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="50%"/>`)).toBeNull();
-    expect(copyOf(`<style>g > use { transform: scale(2) }</style><defs><g id="p">${LINK}</g></defs><use href="#p"/>`)).toBeNull();
     expect(copyOf(`<rect width="50vw"/>${LINK}`)).toBeNull();
     expect(copyOf(`<text style="font-size: 5vw">T</text>${LINK}`)).toBeNull();
     expect(copyOf(`<style>@media screen { a { width: 5px } }</style>${LINK}`)).not.toBeNull();
     expect(copyOf(`<g id="a">${LINK}<use href="#b"/></g><g id="b"><use href="#a"/></g>`)).toBeNull();
+  });
+
+  it('makes no copy when something moves, or the whole is moved', () => {
+    expect(copyOf(`<a href="a.md"><rect width="5"><animate attributeName="x" to="9" dur="1s"/></rect></a>`)).toBeNull();
+    expect(copyOf(`<a href="a.md"><animateTransform attributeName="transform" to="9" dur="1s"/><rect width="5"/></a>`)).toBeNull();
+    // As in every drawing that Mermaid exports
+    expect(copyOf(`<style>@keyframes dash { to { stroke-dashoffset: 0 } } .edge { animation: dash 50s linear }</style>${LINK}`)).not.toBeNull();
+    for (const attribute of ['transform="translate(9 9)"', 'style="padding: 20px"', 'style="transform: scale(2)"']) {
+      expect(copyOf(LINK, `viewBox="0 0 9 9" ${attribute}`)).toBeNull();
+    }
+    expect(copyOf(LINK, 'viewBox="0 0 9 9" style="margin: 0; padding: 0px; max-width: 90px"')).not.toBeNull();
+  });
+
+  it('makes no copy when `rem` is another size there', () => {
+    const link = '<a href="a.md"><rect width="5rem" height="5"/></a>';
+    expect(copyOf(link, 'viewBox="0 0 9 9" style="font-size: 20px"')).toBeNull();
+    expect(copyOf(link, 'viewBox="0 0 9 9" style="font-size: 16px"')).not.toBeNull();
+    expect(copyOf(LINK, 'viewBox="0 0 9 9" style="font-size: 20px"')).not.toBeNull();
+  });
+
+  // Whether the styles find the same is in the end-to-end tests: jsdom does not read them here
+  it('keeps the attributes that a style can look at', () => {
+    const copy = copyOf(`<a data-hidden="1" aria-hidden="true" data-svg-original="7" href="b.md"><rect/></a>${LINK}`);
+    expect(copy).toContain('data-hidden="1"');
+    expect(copy).toContain('aria-hidden="true"');
+    expect(copy).not.toContain('data-svg-original');
   });
 
   it('has the coordinates of the image', () => {
