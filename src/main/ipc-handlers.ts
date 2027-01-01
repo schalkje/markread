@@ -10,6 +10,7 @@ import { registerGitHandlers } from './ipc/git-handlers';
 import { registerRecentsFavoritesHandlers } from './ipc/recents-favorites-handlers';
 import { registerSearchHandlers } from './ipc/search-handlers';
 import { registerSettingsHandlers } from './ipc/settings-handlers';
+import { mayOpen, rememberOpened } from './services/network-access';
 import { resolveLinkPath } from './services/path-resolver';
 
 // T011: IPC handler registration system with Zod validation (research.md Section 6)
@@ -36,6 +37,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
   ipcMain.handle('file:read', async (_event, payload) => {
     try {
       const { filePath } = validatePayload(ReadFilePayloadSchema, payload);
+      await rememberOpened(filePath);
 
       const content = await readFile(filePath, 'utf-8');
       const stats = await stat(filePath);
@@ -144,6 +146,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
       });
 
       const { filePath } = validatePayload(GetImageDataSchema, payload);
+      if (!await mayOpen(filePath)) return { success: false, error: 'The image is on another computer in the network' };
 
       console.log('[getImageData] Reading image:', filePath);
 
@@ -204,6 +207,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
       });
 
       const { directoryPath } = validatePayload(DirectoryListingSchema, payload);
+      await rememberOpened(directoryPath);
 
       const path = await import('path');
       const fs = await import('fs/promises');
@@ -283,6 +287,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
         GetFolderTreeSchema,
         payload
       );
+      await rememberOpened(folderPath);
 
       // Validate that the folder path exists
       try {
@@ -420,6 +425,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
         WatchFolderSchema,
         payload
       );
+      await rememberOpened(folderPath);
 
       console.log('[ipc-handlers] Validated payload:', { folderPath, filePatterns, ignorePatterns, debounceMs });
 

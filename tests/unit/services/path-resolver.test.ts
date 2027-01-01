@@ -108,3 +108,15 @@ describe('resolveLinkPath', () => {
     expect(result.error).toMatch(/traversal/i);
   });
 });
+
+describe.runIf(process.platform === 'win32')('resolveLinkPath to another computer in the network', () => {
+  // This name never exists, and a refusal comes without asking for it
+  it.each(['//blocked.invalid/share/a.png', '%5C%5Cblocked.invalid/share/a.png', '//?/UNC/blocked.invalid/share/a.png'])(
+    'refuses %s', async (src) => {
+      expect(await resolveLinkPath(basePath, src)).toMatchObject({ success: false, isRefused: true });
+    });
+
+  it('refuses it also in a document whose name in a repository looks like a path there', async () => {
+    expect(await resolveLinkPath('\\\\blocked.invalid\\share\\a.md', 'x.png')).toMatchObject({ isRefused: true });
+  });
+});

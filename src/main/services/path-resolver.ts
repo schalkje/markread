@@ -7,12 +7,15 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { decodeLinkPath } from '../../shared/utils/link-paths';
+import { mayOpen } from './network-access';
 
 export interface ResolvedLinkPath {
   success: boolean;
   absolutePath?: string;
   exists?: boolean;
   isDirectory?: boolean;
+  /** The path is on a computer in the network that the document may not use */
+  isRefused?: boolean;
   error?: string;
 }
 
@@ -54,6 +57,10 @@ export async function resolveLinkPath(basePath: string, relativePath: string): P
       };
     }
 
+    if (!await mayOpen(absolutePath)) {
+      return { success: false, isRefused: true, error: 'The file is on another computer in the network' };
+    }
+
     const info = await statPath(absolutePath);
     if (info.exists) {
       chosen = { absolutePath, ...info };
@@ -71,6 +78,7 @@ export async function resolveLinkPath(basePath: string, relativePath: string): P
   if (chosen.exists && chosen.isDirectory) {
     const readmePath = path.join(chosen.absolutePath, 'README.md');
     try {
+      if (!await mayOpen(readmePath)) throw new Error('The file is on another computer in the network');
       await fs.access(readmePath);
       return { success: true, absolutePath: readmePath, exists: true, isDirectory: false };
     } catch {

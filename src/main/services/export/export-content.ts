@@ -8,6 +8,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import type { ExportWarning } from '../../../shared/types/export';
 import { decodeLinkPath } from '../../../shared/utils/link-paths';
+import { mayOpen, mayRead } from '../network-access';
 
 const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -49,6 +50,7 @@ function possibleFiles(src: string, source: ImageSource): string[] {
 /** The file as a data: address; `onAnswer` is called when the disk or the network has found it */
 async function readAsData(file: string, onAnswer?: () => void): Promise<string | null> {
   try {
+    if (!await mayOpen(file)) return null;
     const { size } = await fs.stat(file);
     onAnswer?.();
     if (size > MAX_IMAGE_SIZE) return null;
@@ -69,6 +71,7 @@ export class ImageReader {
   /** The file of an image as a data: address, or null when there is none to read */
   async read(src: string, source: ImageSource): Promise<string | null> {
     for (const file of new Set(possibleFiles(src, source))) {
+      if (!mayRead(file)) continue;
       const host = /^[\\/]{2}([^\\/]+)/.exec(file)?.[1].toLowerCase();
       const data = host ? await this.readFromHost(file, host) : await this.readFile(file);
       if (data) return data;

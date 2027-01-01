@@ -11,6 +11,7 @@ import { azureDevOpsClient } from './azure-devops-client';
 import { credentialStore } from '../storage/credential-store';
 import { cacheManager } from '../storage/cache-manager';
 import { gitHttpClient } from './http-client';
+import { removeUnsafeNames } from './repository-names';
 import { parseRepositoryUrl } from '../../../shared/utils/url-parser';
 import { normalizeRepositoryUrl } from '../../../shared/utils/url-normalizer';
 import type {
@@ -491,6 +492,8 @@ export class RepositoryService {
       };
     }
 
+    tree = removeUnsafeNames(tree);
+
     // Count files
     let fileCount = 0;
     let markdownFileCount = 0;
@@ -546,6 +549,7 @@ export class RepositoryService {
     if (cachedTree) {
       return {
         ...cachedTree,
+        tree: removeUnsafeNames(cachedTree.tree), // An earlier version can have saved it
         fromCache: true,
       };
     }
