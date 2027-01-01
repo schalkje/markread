@@ -3406,6 +3406,11 @@ const AppLayout: React.FC = () => {
 
   openActionsRef.current = { openFile, openFolder };
 
+  // Issue #40: Home shows only while no tab is active, whatever activates one
+  useEffect(() => {
+    if (activeTabId) setShowHome(false);
+  }, [activeTabId]);
+
   /**
    * Sync currentFile with active tab's filePath
    * This ensures that when history navigation updates the tab's filePath,

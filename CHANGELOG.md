@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+### Fixed
+- **Home** disappears whenever a tab becomes active, also through the folder switcher and the shortcuts for tabs. It could stay in front of the tab.
+
 ## [0.10.0] - 2027-01-01
 
 ### Added
