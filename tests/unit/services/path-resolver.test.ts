@@ -117,11 +117,15 @@ describe.runIf(process.platform === 'win32')('resolveLinkPath to another compute
     });
 
   it('refuses it also in a document whose name in a repository looks like a path there', async () => {
-    for (const src of ['a.md:42', 'a.png%20', 'etc.']) {
+    for (const src of ['a.md:42', 'a.png ', 'etc.']) {
       const result = await resolveLinkPath(basePath, src);
       expect(result.success).toBe(false);
       expect(result.isRefused).toBeUndefined();
     }
+    // The name as it is written still counts when the decoded one is impossible
+    const written = path.join(path.dirname(basePath), 'etc%2E');
+    fs.writeFileSync(written, 'x');
+    expect(await resolveLinkPath(basePath, 'etc%2E')).toMatchObject({ success: true, exists: true, absolutePath: written });
     expect(await resolveLinkPath('\\\\blocked.invalid\\share\\a.md', 'x.png')).toMatchObject({ isRefused: true });
   });
 });
