@@ -600,6 +600,7 @@ export function registerFileShortcuts(callbacks: {
   onOpenFile: () => void;
   onOpenFolder: () => void;
   onCloseAll: () => void;
+  onRevealInExplorer: () => void;
 }): void {
   // Open File: Ctrl+O (altKey: false so Ctrl+Alt+O stays free for the outline, issue #25)
   keyboardHandler.register({
@@ -638,6 +639,19 @@ export function registerFileShortcuts(callbacks: {
     },
     description: 'Close all tabs and folders',
   });
+
+  // Issue #35: Show the file of the active tab in Windows Explorer: Ctrl+Alt+R
+  keyboardHandler.register({
+    id: 'file.revealInExplorer',
+    keys: ['r', 'R'],
+    ctrlKey: true,
+    altKey: true,
+    shiftKey: false,
+    handler: () => {
+      callbacks.onRevealInExplorer();
+    },
+    description: 'Reveal in File Explorer',
+  });
 }
 
 /**
@@ -647,6 +661,7 @@ export function unregisterFileShortcuts(): void {
   keyboardHandler.unregister('file.open');
   keyboardHandler.unregister('file.openFolder');
   keyboardHandler.unregister('file.closeAll');
+  keyboardHandler.unregister('file.revealInExplorer');
 }
 
 /**

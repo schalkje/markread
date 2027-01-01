@@ -17,6 +17,7 @@ import { useTabsStore } from '../../stores/tabs';
 import { useFoldersStore } from '../../stores/folders';
 import { findRevealFolderId } from '../../../shared/utils/reveal-path';
 import { isSameFilePath } from '../../../shared/utils/link-fragments';
+import { getItemPaths } from '@shared/utils/file-paths';
 import { TabContextMenu } from './TabContextMenu';
 import type { Tab } from '@shared/types/entities';
 import './TabBar.css';
@@ -115,6 +116,10 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
     removeTab(tabId);
     onTabClose?.(tabId);
   };
+
+  // Issue #35: what the menu can copy and show
+  const menuTab = contextMenu && tabs.find((t) => t.id === contextMenu.tabId);
+  const menuPaths = menuTab?.filePath ? getItemPaths(menuTab.filePath, folders, menuTab.folderId) : {};
 
   // T063c: Context menu handlers
   const handleTabContextMenu = (e: React.MouseEvent, tabId: string) => {
@@ -384,6 +389,7 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
       {contextMenu && (
         <TabContextMenu
           tabId={contextMenu.tabId}
+          paths={menuPaths}
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={handleContextMenuClose}

@@ -6,14 +6,20 @@
  * - Close
  * - Duplicate
  * - Move to New Window
+ * - Copy the path, and show the file in the file manager (issue #35)
  */
 
 import React, { useEffect, useRef } from 'react';
+import type { ItemPaths } from '@shared/utils/file-paths';
+import { useMenuPosition } from '../../hooks/useMenuPosition';
+import { PathMenuItems } from '../PathMenuItems';
 import './TabContextMenu.css';
 
 export interface TabContextMenuProps {
   /** Tab ID for this context menu */
   tabId: string;
+  /** Issue #35: what can be copied and shown of the file of the tab */
+  paths: ItemPaths;
   /** X position for menu */
   x: number;
   /** Y position for menu */
@@ -35,6 +41,7 @@ export interface TabContextMenuProps {
  */
 export const TabContextMenu: React.FC<TabContextMenuProps> = ({
   tabId,
+  paths,
   x,
   y,
   onClose,
@@ -44,6 +51,7 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
   onHide,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const position = useMenuPosition(menuRef, x, y);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -92,7 +100,7 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
     <div
       ref={menuRef}
       className="tab-context-menu"
-      style={{ left: `${x}px`, top: `${y}px` }}
+      style={position}
       data-testid="tab-context-menu"
     >
       <button
@@ -136,6 +144,9 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
         <span className="tab-context-menu__icon">🗔</span>
         <span className="tab-context-menu__label">Move to New Window</span>
       </button>
+
+      {(paths.relative || paths.absolute) && <div className="tab-context-menu__divider" />}
+      <PathMenuItems paths={paths} menuClass="tab-context-menu" onHide={onHide} />
     </div>
   );
 };

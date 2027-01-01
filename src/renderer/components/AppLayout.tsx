@@ -57,6 +57,7 @@ import { ExportProgressDialog } from './ExportProgressDialog'; // T017: Import E
 import { generateDirectoryListingMarkdown } from '@shared/utils/directory-listing'; // Issue #23
 import { DiagramTabView } from './DiagramTabView'; // T039: Import DiagramTabView
 import { CopyFormatPicker } from './CopyFormatPicker'; // T050: Import CopyFormatPicker
+import { showActiveFileInFileManager } from '../services/path-actions';
 import { CopyContextMenu } from './CopyContextMenu'; // T054: Import CopyContextMenu
 import { useCopyShortcuts } from '../hooks/useCopyShortcuts'; // T051: Import useCopyShortcuts
 import { getTextSelectionService } from '../services/TextSelectionService'; // T055: Import TextSelectionService
@@ -144,6 +145,13 @@ const AppLayout: React.FC = () => {
   const setToast = useCallback((message: ToastMessage) => {
     setShownToast({ ...message, id: ++lastToastIdRef.current });
   }, []);
+
+  // Issue #35: a message from a service or a menu
+  useEffect(() => {
+    const handleMessage = (event: Event) => setToast((event as CustomEvent<ToastMessage>).detail);
+    window.addEventListener('app:message', handleMessage);
+    return () => window.removeEventListener('app:message', handleMessage);
+  }, [setToast]);
 
   // Issue #32: the current open actions, for handlers that are registered once
   const openActionsRef = useRef({ openFile: async () => {}, openFolder: async () => {} });
@@ -1647,16 +1655,7 @@ const AppLayout: React.FC = () => {
           if (tab) navigator.clipboard.writeText(tab.filePath);
         }
       },
-      onRevealInExplorer: () => {
-        const { activeTabId, tabs } = useTabsStore.getState();
-        if (activeTabId) {
-          const tab = tabs.get(activeTabId);
-          if (tab) {
-            // TODO: Implement reveal in explorer
-            console.log('Reveal in explorer:', tab.filePath);
-          }
-        }
-      },
+      onRevealInExplorer: showActiveFileInFileManager, // Issue #35
       onReload: () => {
         const { activeTabId, tabs } = useTabsStore.getState();
         if (activeTabId) {
@@ -2564,6 +2563,7 @@ const AppLayout: React.FC = () => {
       onCloseAll: () => {
         window.dispatchEvent(new CustomEvent('menu:close-all'));
       },
+      onRevealInExplorer: showActiveFileInFileManager,
     });
 
     // Register help shortcuts (F1)

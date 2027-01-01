@@ -14,6 +14,7 @@ import { useFoldersStore } from '../../stores/folders';
 import { useSettingsStore } from '../../stores/settings';
 import type { TreeNode } from '../../../shared/types/repository';
 import { findRevealTarget } from '../../../shared/utils/reveal-path';
+import { getItemPaths } from '@shared/utils/file-paths';
 import { FileTreeContextMenu } from './FileTreeContextMenu';
 import './FileTree.css';
 
@@ -691,6 +692,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
         <FileTreeContextMenu
           type={contextMenu.type}
           path={contextMenu.path}
+          paths={getItemPaths(contextMenu.path, folder ? [folder] : [], folderId)}
           x={contextMenu.x}
           y={contextMenu.y}
           onOpen={handleContextMenuOpen}
