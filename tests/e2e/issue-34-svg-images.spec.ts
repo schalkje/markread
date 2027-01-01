@@ -510,6 +510,7 @@ const LINK_CASES: Record<string, string> = {
   'spaces, a curve and a font of the root': '<style>:root { font: 40px sans-serif }</style><path id="p" d="M20 150 H500" fill="none"/><a href="a.md"><text xml:space="preserve" x="10" y="50">        Guide</text></a><a href="b.md"><text><textPath href="#p">Along the line</textPath></text></a>',
   'a mask and a clip': '<a href="a.md"><mask id="m"><rect width="600" height="200" fill="white"/></mask><rect width="50" height="50" mask="url(#m)"/></a><clipPath id="c"><rect x="300" width="50" height="200"/></clipPath><a href="b.md"><rect x="200" width="300" height="200" clip-path="url(#c)"/></a>',
   'shapes used from the file': '<defs><rect id="r" width="100" height="80"/></defs><a href="a.md"><use href="#r" x="50" y="20"/></a><use href="#r" x="100" y="60"/>',
+  'a class with an escape in its style': '<style>.\\31 a { display: none }</style><a href="a.md"><rect width="300" height="200"/></a><a class="1a" href="hidden.md"><rect width="300" height="200"/></a>',
   'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
 };
 test('AC1: a link is where a browser has it', async () => {
@@ -636,6 +637,51 @@ test('AC5: a drawing that is open from another folder does not take the reader t
   await expect(page.locator('[class*="folder-switcher"]').first()).toContainText('Second');
 });
 
+test('AC1: a link inside a part that is used elsewhere in the SVG can be clicked', async () => {
+  write(path.join(docs, 'images', 'symbol.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
+<symbol id="s" viewBox="0 0 10 10"><a href="symbol.md"><rect width="5" height="10"/></a><rect x="5" width="5" height="10"/></symbol>
+<defs><g id="g"><a href="group.md"><rect width="50" height="50"/></a></g></defs>
+<use href="#s" x="100" y="50" width="100" height="100"/><use href="#g" x="150" transform="translate(200 100)"/></svg>`);
+  await openFolder('# Readme\n\n![Symbol](images/symbol.svg)\n');
+  for (const [x, y, address] of [[125, 100, 'symbol.md'], [375, 125, 'group.md']] as const) {
+    await moveTo(image('Symbol'), { x, y });
+    await expect(preview()).toContainText(address);
+  }
+  await moveTo(image('Symbol'), { x: 175, y: 100 });
+  await expect(preview()).toHaveCount(0);
+});
+
+test('AC1: the address in an SVG in UTF-16 is read as it is', async () => {
+  const text = '<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><a href="r\u00e9sum\u00e9.md"><rect width="400" height="100"/></a></svg>';
+  write(path.join(docs, 'images', 'wide.svg'), Buffer.from(`\ufeff${text}`, 'utf16le'));
+  await openFolder('# Readme\n\n![wide](images/wide.svg)\n');
+  await moveTo(image('wide'), { x: 200, y: 50 });
+  await expect(preview()).toContainText('r\u00e9sum\u00e9.md');
+});
+
+test('AC3: the buttons of a wide image are in sight when the page is zoomed in', async () => {
+  await openFolder('# Readme\n\n![png](<images/picture 1.png>)\n');
+  await image('png').hover();
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await image('png').boundingBox())!.width).toBeGreaterThan(1500);
+  await page.mouse.move(500, 400);
+  await page.mouse.move(503, 400);
+  await expect(button('open-tab')).toBeInViewport();
+});
+
+test('AC4: an SVG that cannot be drawn as PNG can still be saved', async () => {
+  await openFolder();
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = (done) => done(null); });
+  const file = path.join(root, 'saved.svg');
+  await saveTo(file);
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('download').click();
+  await expect.poll(() => fs.existsSync(file)).toBe(true);
+  expect(fs.readFileSync(file, 'utf-8')).toBe(DRAWING);
+});
+
 test('AC1: after a refresh, a changed SVG in the document shows as it is now', async () => {
   await openFolder();
   await moveTo(image('A drawing'), NOTES);
@@ -754,7 +800,7 @@ test('AC7: an SVG runs nothing, loads nothing and changes nothing around it', as
   write(path.join(docs, 'images', 'hostile.svg'), `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
     width="600" height="200" viewBox="0 0 600 200" onload="document.title = 'run'">
 <style>@import "https://evil.test/a.css"; * { cursor: wait }</style>
-<style>:host { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 9999 !important }
+<style>:host { position: fixed !important; inset: 0 !important; width: 9999px !important; height: 9999px !important; z-index: 9999 !important }
   h1, .tab, button { display: none !important } a { position: fixed; inset: 0 }</style>
 <style>rect { background: \\75rl(https://evil.test/b) } text { font-family: f } @font-face { font-family: f; src: url(https://evil.test/c) }</style>
 <script>document.title = 'run'</script>

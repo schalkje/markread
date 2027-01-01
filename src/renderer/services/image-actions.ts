@@ -19,20 +19,26 @@ export async function readImage(src: string): Promise<string> {
   return result.dataUrl;
 }
 
+/** The text of an SVG. Chromium draws one in UTF-8 or UTF-16, and no other. */
+function readText(dataUrl: string): string {
+  const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.charCodeAt(0));
+  const mark = `${bytes[0]} ${bytes[1]}`;
+  return new TextDecoder(mark === '255 254' ? 'utf-16le' : mark === '254 255' ? 'utf-16be' : 'utf-8').decode(bytes);
+}
+
 /**
  * An SVG can have other colours for a dark screen. On the white background of a copy it needs those
  * for a light one.
  */
 function withLightColours(dataUrl: string): string {
-  const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.charCodeAt(0));
-  const text = new TextDecoder().decode(bytes);
+  const text = readText(dataUrl);
   if (!/color-scheme|light-dark\(/i.test(text)) return dataUrl;
 
   const drawing = new DOMParser().parseFromString(text, 'image/svg+xml');
   const root = drawing.documentElement;
   if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return dataUrl;
   root.setAttribute('style', `${root.getAttribute('style') ?? ''}; color-scheme: only light !important`);
-  const light = new XMLSerializer().serializeToString(drawing)
+  const light = new XMLSerializer().serializeToString(root)
     .replace(/\(\s*prefers-color-scheme\s*:\s*dark\s*\)/gi, '(max-width: 0px)')
     .replace(/\(\s*prefers-color-scheme\s*:\s*light\s*\)/gi, '(min-width: 0px)');
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(light)}`;
@@ -85,11 +91,15 @@ export async function saveImage(src: string, shown: Size): Promise<boolean> {
   const dataUrl = await readImage(src);
   let pngDataBase64: string | undefined;
   if (dataUrl.startsWith('data:image/svg+xml')) {
-    const { blob } = await drawAsPng(dataUrl, shown);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    pngDataBase64 = btoa(binary);
+    try {
+      const { blob } = await drawAsPng(dataUrl, shown);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      pngDataBase64 = btoa(binary);
+    } catch (err) {
+      console.error('An SVG can only be saved as it is:', err);
+    }
   }
   const result = await window.exportApi.saveImage({ src, pngDataBase64 });
   if (result.cancelled) return false;
@@ -110,6 +120,5 @@ export function openImageInTab(src: string, folderId?: string | null): void {
 export async function readSvgText(src: string): Promise<string | null> {
   const filePath = pathOfMdFileUrl(src);
   if (!filePath || !isSvgFile(filePath)) return null;
-  const result = await window.electronAPI.file.read({ filePath });
-  return result?.success ? result.content : null;
+  return readText(await readImage(src));
 }

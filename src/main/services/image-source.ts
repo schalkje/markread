@@ -53,8 +53,7 @@ export async function readImage(src: string, fetchUrl: (url: string) => Promise<
     if (!response.ok) throw new Error(`The image could not be loaded (${response.status})`);
     const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (type.startsWith('image/')) return { bytes: await readBody(response), type };
-    // A store of files often gives every file a general type
-    if (!/^($|(application|binary)\/octet-stream$)/.test(type)) throw new Error('This is not an image');
+    // Not every server knows the type of its files, and a browser shows them anyway
     return withDetectedType(await readBody(response));
   }
 

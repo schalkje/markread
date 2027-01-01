@@ -49,6 +49,8 @@ describe('readImage', () => {
     const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
     const store = async () => new Response(png, { headers: { 'content-type': 'binary/octet-stream' } });
     expect(await readImage('https://a.test/photo.png', store)).toEqual({ bytes: png, type: 'image/png' });
+    const plain = async () => new Response(png, { headers: { 'content-type': 'text/plain' } });
+    expect((await readImage('https://a.test/photo.png', plain)).type).toBe('image/png');
     const folder = mkdtempSync(join(tmpdir(), 'markread-34-'));
     writeFileSync(join(folder, 'photo'), Buffer.from('ffd8ffe0', 'hex'));
     writeFileSync(join(folder, 'secret.txt'), 'password');

@@ -26,6 +26,14 @@ describe('createLinkCopy', () => {
     expect(copyOf(`${LINK}<!--${'x'.repeat(5 * 1024 * 1024)}-->`)).toBeNull();
   });
 
+  it('makes no copy when the styles depend on the size of the image, or the parts have no end', () => {
+    for (const css of ['@media (max-width: 500px) { a { display: none } }', 'text { font-size: 5vw }']) {
+      expect(copyOf(`<style>${css}</style>${LINK}`)).toBeNull();
+    }
+    expect(copyOf(`<style>@media screen { a { width: 5px } }</style>${LINK}`)).not.toBeNull();
+    expect(copyOf(`<g id="a">${LINK}<use href="#b"/></g><g id="b"><use href="#a"/></g>`)).toBeNull();
+  });
+
   it('has the coordinates of the image', () => {
     expect(createLinkCopy(svg(LINK, 'width="300"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
     const copy = createLinkCopy(svg(LINK, 'viewBox="1 2 3 4" width="9" style="position: fixed" class="x"'), size)!;

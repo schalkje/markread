@@ -110,7 +110,12 @@ export function listenForImages(
       const isBelow = hasLinks && !isAbove && area.bottom - box.top - box.height >= BAR_HEIGHT;
       overlay.classList.toggle('image-overlay--above', isAbove);
       overlay.classList.toggle('image-overlay--below', isBelow);
-      if (bar) bar.style.top = isAbove || isBelow ? '' : `${Math.max(0, area.top - box.top) + 8}px`;
+      if (bar) {
+        const beside = isAbove || isBelow;
+        const areaRight = area.left + container.clientLeft + container.clientWidth;
+        bar.style.top = beside ? '' : `${Math.max(0, area.top - box.top) + 8}px`;
+        bar.style.right = box.width < 220 ? '' : `${Math.max(0, box.left + box.width - areaRight) + (beside ? 0 : 8)}px`;
+      }
       if (!image.isConnected) hide();
       else frame = requestAnimationFrame(place);
     };

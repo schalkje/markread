@@ -43,18 +43,24 @@ const MORE_ATTRIBUTES: readonly string[] = [
 /** As that of DOMPurify, and also a drive: follow-link.ts decides what an address opens */
 const ADDRESS = /^(?:(?:https?|mailto|[a-z]):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 
-/** CSS that can load something, or that hides such text behind an escape */
-const LOAD = /\\|@import|\b(url|src|image|image-set|cross-fade|element)\s*\(/i;
+/** CSS that can load something */
+const LOAD = /@import|\b(url|src|image|image-set|cross-fade|element)\s*\(/i;
 
 /** An address in the SVG itself, such as that of a gradient, loads nothing */
 const LOCAL = /url\(\s*(['"]?)#[^'"()\\]*\1\s*\)/gi;
-const loads = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
+const canLoad = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
+/** Also when an escape can hide it */
+const loads = (css: string): boolean => css.includes('\\') || canLoad(css);
+
+/** CSS that looks at the size of the image; in the copy it would look at that of the window */
+const DEPENDS_ON_SIZE = /@media[^{]*(width|height|orientation|aspect-ratio)|\d(vw|vh|vi|vb|vmin|vmax)\b/i;
 
 const ROOT = 'data-svg-root';
 
 const purify = createDOMPurify(window);
 purify.addHook('uponSanitizeElement', (node, data) => {
-  if (data.tagName === 'style' && loads(node.textContent ?? '')) node.parentNode?.removeChild(node);
+  // After cleanStyles only the name of a class or the like can have an escape
+  if (data.tagName === 'style' && canLoad(node.textContent ?? '')) node.parentNode?.removeChild(node);
 });
 purify.addHook('uponSanitizeAttribute', (node, data) => {
   // Only a link leads out of the SVG; a shape, a gradient or a line for text is used from the file itself
@@ -77,7 +83,10 @@ function cleanRules(parent: CSSStyleSheet | CSSGroupingRule): void {
     const rule = parent.cssRules[i];
     if ('style' in rule) cleanDeclarations(rule.style as CSSStyleDeclaration);
     if ('insertRule' in rule) cleanRules(rule as CSSGroupingRule);
-    if (loads(rule.cssText)) parent.deleteRule(i);
+    const own = 'selectorText' in rule ? (rule as CSSStyleRule).style.cssText
+      : 'insertRule' in rule ? (rule as CSSConditionRule).conditionText ?? ''
+        : rule.cssText;
+    if (loads(own)) parent.deleteRule(i);
   }
 }
 
@@ -141,6 +150,46 @@ function copyKnown(from: Element, target: Document): SVGElement {
   return copy;
 }
 
+/**
+ * A part of the file that is used elsewhere (`<use>`) can have links of its own. The mouse does not
+ * find those, so draw the part itself there. Gives false when there is no end to it.
+ */
+function drawPartsWithLinks(svg: SVGElement): boolean {
+  for (let count = 0; count < 200; count++) {
+    const parts = new Map(Array.from(svg.querySelectorAll('[id]')).reverse().map((part) => [part.id, part]));
+    const find = (use: Element) => parts.get(use.getAttribute('href')?.trim().slice(1) ?? '');
+    const use = Array.from(svg.querySelectorAll('use')).find((element) => {
+      const part = find(element);
+      return part && (part.matches('a') || part.querySelector('a'));
+    });
+    if (!use) return true;
+
+    const part = find(use)!;
+    const place = svg.ownerDocument.createElementNS(SVG, 'g');
+    for (const { name, value } of Array.from(use.attributes)) {
+      if (!['id', 'href', 'x', 'y', 'width', 'height'].includes(name)) place.setAttribute(name, value);
+    }
+    const [x, y] = ['x', 'y'].map((name) => parseFloat(use.getAttribute(name) ?? '') || 0);
+    place.setAttribute('transform', `${use.getAttribute('transform') ?? ''} translate(${x} ${y})`);
+
+    let drawn = part.cloneNode(true) as Element;
+    if (part.matches('symbol, svg')) {
+      drawn = svg.ownerDocument.createElementNS(SVG, 'svg');
+      for (const { name, value } of Array.from(part.attributes)) drawn.setAttribute(name, value);
+      for (const name of ['width', 'height']) {
+        const value = use.getAttribute(name);
+        if (value) drawn.setAttribute(name, value);
+      }
+      drawn.append(...Array.from(part.cloneNode(true).childNodes));
+    }
+    drawn.removeAttribute('id');
+    place.append(drawn);
+    use.replaceWith(place);
+    if (svg.getElementsByTagName('*').length > MAX_ELEMENTS) return false;
+  }
+  return false;
+}
+
 const ROOT_STYLE = [
   'display: block', 'position: absolute', 'left: 0', 'top: 0', 'width: 100%', 'height: 100%',
   'min-width: 0', 'min-height: 0', 'max-width: none', 'max-height: none', 'margin: 0', 'padding: 0', 'transform: none',
@@ -157,6 +206,8 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return null;
   if (drawing.getElementsByTagNameNS(SVG, 'a').length === 0) return null;
   if (drawing.getElementsByTagName('*').length > MAX_ELEMENTS) return null;
+  // No links are better than links in the wrong place
+  if (Array.from(drawing.getElementsByTagNameNS(SVG, 'style')).some((style) => DEPENDS_ON_SIZE.test(style.textContent ?? ''))) return null;
 
   const known = document.implementation.createDocument(SVG, 'svg');
   known.replaceChild(copyKnown(root, known), known.documentElement);
@@ -173,6 +224,8 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   });
   const copy = clean.querySelector('svg');
   if (!copy || !copy.querySelector('a')) return null;
+
+  if (!drawPartsWithLinks(copy)) return null;
 
   // The same coordinates as the image has
   if (!copy.getAttribute('viewBox')) {
