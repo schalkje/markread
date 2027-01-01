@@ -82,6 +82,7 @@ MarkRead is a **viewer** - these shortcuts open external editor:
 |----------|--------|-------------|
 | `Ctrl+\` | Toggle Sidebar | Show/hide sidebar |
 | `Ctrl+Shift+E` | Focus Explorer | Focus file tree |
+| `Ctrl+Alt+R` | Reveal in File Explorer | Show the file of the active tab in Windows Explorer |
 | `Up/Down` | Navigate Files | Move through file list |
 | `Enter` | Open File | Open selected file |
 | `Ctrl+Enter` | Open New Tab | Open file in new tab |
