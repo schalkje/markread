@@ -752,6 +752,9 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           return;
         }
 
+        // Issue #47: the page was emptied by an error, so its scroll position has to come back
+        const isAfterError = targetBuffer === activeBuffer && bufferContentRef.current[targetBuffer] === null;
+
         // Step 2: Insert HTML into DOM (hidden buffer if transitioning)
         targetContentElement.innerHTML = html;
         console.log('[MarkdownViewer] HTML inserted into content wrapper', targetBuffer);
@@ -815,6 +818,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           setIsRendering(false);
           onRenderComplete?.();
           setRenderVersion((v) => v + 1); // Issue #25: outline re-reads the active buffer
+          if (isAfterError) targetElement.scrollTo({ top: scrollTop ?? 0, left: scrollLeft ?? 0, behavior: 'instant' });
 
           // Issue #29: align the deep-link heading now (the hidden buffer is laid out)
           // and once more when the content height stabilises
@@ -848,6 +852,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           // Issue #47: leave no half page behind the error screen, for the outline or a search
           targetContentElement.innerHTML = '';
           bufferHeadingsRef.current[targetBuffer] = [];
+          bufferFilePathRef.current[targetBuffer] = null; // Keeps a deep link for the next attempt
+          bufferContentRef.current[targetBuffer] = null;
           setRenderVersion((v) => v + 1);
 
           // Also on an error the buffers change places. An empty page has no scroll position to wait for.
@@ -976,6 +982,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     // alignment) are published once when that buffer is swapped in.
     const activeElement = (activeBuffer === 'A' ? bufferARef : bufferBRef).current;
     if (activeElement && element !== activeElement) return;
+    if (bufferContentRef.current[activeBuffer] === null) return; // Emptied by an error (issue #47)
 
     const scrollTop = element.scrollTop;
     const scrollLeft = element.scrollLeft;
@@ -1098,7 +1105,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       resizeObserver.disconnect();
       clearTimeout(timeoutId);
     };
-  }, [content, zoomLevel, activeBuffer, findInPageQuery, findInPageTotalMatches, findInPageCurrentIndex]); // T025: Update markers when search state changes
+  }, [content, zoomLevel, activeBuffer, renderVersion, findInPageQuery, findInPageTotalMatches, findInPageCurrentIndex]); // T025: Update markers when search state changes
 
   // T051i: Mouse wheel zoom with Ctrl+Scroll (smooth, synchronous)
   useEffect(() => {
@@ -1670,7 +1677,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       )}
 
       {/* On top of the buffers, which the next document needs (issue #47) */}
-      {errorScreen && <div className="markdown-viewer__error-overlay markdown-viewer--error">{errorScreen}</div>}
+      {errorScreen && !isLoading && <div className="markdown-viewer__error-overlay markdown-viewer--error">{errorScreen}</div>}
 
       {/* Optional overlay during transition */}
       {showOverlay && overlaySnapshot && (

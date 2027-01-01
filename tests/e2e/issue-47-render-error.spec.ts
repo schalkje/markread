@@ -13,6 +13,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 
+const BROKEN = '<div class="mermaid-diagram" data-mermaid-code="%"></div>\n';
+const LONG = `# Long\n\n\`\`\`mermaid\ngraph LR\n  A --> B\n\`\`\`\n\n${
+  Array.from({ length: 60 }, (_, i) => `## Part ${i}\n\nSome text.\n`).join('\n')}`;
+
 let root: string;
 let folder: string;
 let electronApp: ElectronApplication;
@@ -28,9 +32,10 @@ test.beforeEach(async () => {
   folder = path.join(root, 'Folder');
   fs.mkdirSync(folder);
   const write = (name: string, text: string) => fs.writeFileSync(path.join(folder, name), text);
-  write('README.md', '# Readme\n\n[To other](other.md)\n');
+  write('README.md', '# Readme\n\n[To other](other.md)\n\n[To part 40](long.md#part-40)\n');
+  write('long.md', LONG);
   write('other.md', '# Other\n\n[To readme](README.md)\n\n```mermaid\ngraph LR\n  A --> B\n```\n');
-  write('bad.md', '# Bad\n\n<div class="mermaid-diagram" data-mermaid-code="%"></div>\n');
+  write('bad.md', `# Bad\n\n${BROKEN}`);
 
   electronApp = await electron.launch({
     args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
@@ -67,7 +72,7 @@ async function expectOtherToWork(): Promise<void> {
 }
 
 test('AC1, AC3: another document opens from the error screen, and works', async () => {
-  // Twice, as documents are drawn in two elements in turn
+  // Documents are drawn in two elements in turn; an extra one makes the second round use the other
   for (const next of ['README.md', 'other.md']) {
     await open('bad.md');
     await expect(errorScreen()).toBeVisible();
@@ -75,21 +80,16 @@ test('AC1, AC3: another document opens from the error screen, and works', async 
     await open(next);
     await expect(errorScreen()).toHaveCount(0);
     await expect(heading()).toHaveText(next === 'other.md' ? 'Other' : 'Readme');
+    if (next === 'README.md') {
+      await open('long.md');
+      await expect(heading()).toHaveText('Long');
+    }
   }
   await expectOtherToWork();
 });
 
 test('AC2, AC3: Retry draws the document again, or shows the error screen again', async () => {
-  // Drawing a diagram fails as long as `isBroken` is set
-  await page.evaluate(() => {
-    const decode = window.decodeURIComponent;
-    const state = window as unknown as { isBroken: boolean };
-    state.isBroken = true;
-    window.decodeURIComponent = (text) => {
-      if (state.isBroken && text.includes('graph')) throw new Error('broken for the test');
-      return decode(text);
-    };
-  });
+  await breakDiagrams();
   await open('other.md');
   await expect(page.getByText('broken for the test')).toBeVisible();
   const retry = page.getByRole('button', { name: 'Retry' });
@@ -99,12 +99,53 @@ test('AC2, AC3: Retry draws the document again, or shows the error screen again'
     await expect(errorScreen()).toBeVisible();
   }
 
-  await page.evaluate(() => { (window as unknown as { isBroken: boolean }).isBroken = false; });
+  await repairDiagrams();
   await retry.click();
   await expect(errorScreen()).toHaveCount(0);
   await expect(heading()).toHaveText('Other');
   await expectOtherToWork();
 });
+
+test('Retry shows the heading of the link that was followed, and the scrollbar', async () => {
+  await breakDiagrams();
+  await shown().getByText('To part 40').click();
+  await expect(errorScreen()).toBeVisible();
+  await page.waitForTimeout(500);
+  await repairDiagrams();
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(shown().getByRole('heading', { name: 'Part 40' })).toBeInViewport();
+  await expect(page.locator('.custom-scrollbar--vertical')).toBeVisible();
+});
+
+test('a document that is broken and corrected on disk keeps its scroll position', async () => {
+  await open('long.md');
+  await expect(heading()).toHaveText('Long');
+  await shown().evaluate((element) => { element.scrollTop = 1500; });
+  await page.waitForTimeout(500);
+  fs.writeFileSync(path.join(folder, 'long.md'), `${LONG}\n${BROKEN}`);
+  await expect(errorScreen()).toBeVisible({ timeout: 10000 });
+  await page.waitForTimeout(500);
+  fs.writeFileSync(path.join(folder, 'long.md'), `${LONG}\nThe end.\n`);
+  await expect(shown().getByText('The end.')).toBeAttached({ timeout: 10000 });
+  await expect.poll(() => shown().evaluate((element) => Math.round(element.scrollTop))).toBe(1500);
+  await expect(page.locator('.custom-scrollbar--vertical')).toBeVisible();
+});
+
+/** Drawing a diagram fails until `repairDiagrams` */
+async function breakDiagrams(): Promise<void> {
+  await page.evaluate(() => {
+    const decode = window.decodeURIComponent;
+    const state = window as unknown as { isBroken: boolean };
+    state.isBroken = true;
+    window.decodeURIComponent = (text) => {
+      if (state.isBroken && text.includes('graph')) throw new Error('broken for the test');
+      return decode(text);
+    };
+  });
+}
+
+const repairDiagrams = () =>
+  page.evaluate(() => { (window as unknown as { isBroken: boolean }).isBroken = false; });
 
 test('a document that is corrected on disk takes the place of its error screen', async () => {
   await open('bad.md');
