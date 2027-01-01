@@ -7,12 +7,15 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { decodeLinkPath } from '../../shared/utils/link-paths';
+import { mayRead } from './network-access';
 
 export interface ResolvedLinkPath {
   success: boolean;
   absolutePath?: string;
   exists?: boolean;
   isDirectory?: boolean;
+  /** The path is on a computer in the network that the document may not use */
+  isRefused?: boolean;
   error?: string;
 }
 
@@ -52,6 +55,10 @@ export async function resolveLinkPath(basePath: string, relativePath: string): P
         success: false,
         error: 'Path traversal detected - relative paths with ".." are not allowed',
       };
+    }
+
+    if (!mayRead(absolutePath, basePath)) {
+      return { success: false, isRefused: true, error: 'The file is on another computer in the network' };
     }
 
     const info = await statPath(absolutePath);

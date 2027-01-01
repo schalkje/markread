@@ -1,0 +1,87 @@
+/**
+ * An image of a document on another computer in the network is not loaded.
+ *
+ * Drives the built application (run `npm run build` first):
+ *   npx playwright test tests/e2e/network-images.spec.ts
+ *
+ * The name blocked.invalid can never exist, so no computer is asked for anything.
+ */
+
+import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import * as path from 'path';
+import * as fs from 'fs';
+import * as os from 'os';
+
+test.skip(process.platform !== 'win32', 'network paths of Windows');
+
+const SHARE = 'blocked.invalid/share';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+let root: string;
+let electronApp: ElectronApplication;
+let page: Page;
+
+test.beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-net-'));
+  fs.writeFileSync(path.join(root, 'local.png'), PNG);
+  fs.writeFileSync(path.join(root, 'local bg.png'), PNG);
+  fs.writeFileSync(path.join(root, 'README.md'), [
+    '# Readme',
+    '![local](local.png)',
+    `![markdown](//${SHARE}/markdown.png)`,
+    `<img alt="html" src="\\\\${SHARE}/html.png">`,
+    `<img alt="encoded" src="mdfile:///%2F%2F${SHARE}/encoded.png">`,
+    `<div style="background-image: url(file://${SHARE}/style.png)">A box</div>`,
+  ].join('\n\n'));
+
+  electronApp = await electron.launch({
+    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
+    timeout: 60000,
+  });
+  page = await electronApp.firstWindow();
+  await expect(page.locator('.folder-opener__button')).toBeVisible();
+  // Now and then Playwright loses its connection to the main process while the application starts
+  await expect(async () => {
+    await electronApp.evaluate(({ dialog, session }, folder) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+      const failed: string[] = [];
+      (globalThis as unknown as { failed: string[] }).failed = failed;
+      session.defaultSession.webRequest.onErrorOccurred(({ url, error }) => void failed.push(`${url} ${error}`));
+    }, root);
+  }).toPass({ timeout: 10000 });
+  await page.locator('.folder-opener__button').click();
+  await expect(page.locator('.markdown-viewer__buffer--active h1')).toHaveText('Readme');
+});
+
+test.afterEach(async () => {
+  // Now and then the application does not close: stop it then
+  const stop = setTimeout(() => electronApp?.process().kill(), 5000);
+  await electronApp?.close();
+  clearTimeout(stop);
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('the page asks for no image in the network, and says so', async () => {
+  const content = page.locator('.markdown-viewer__buffer--active');
+  await expect(content.getByAltText('local', { exact: true })).toHaveJSProperty('naturalWidth', 1);
+  await expect(content.getByAltText('Image on another computer in the network, not loaded')).toHaveCount(2);
+
+  const failed = () => electronApp.evaluate(() =>
+    (globalThis as unknown as { failed: string[] }).failed.filter((line) => line.includes('blocked.invalid')));
+  await expect.poll(async () => (await failed()).join('\n')).toContain('style.png');
+  for (const line of await failed()) expect(line).toContain('ERR_BLOCKED_BY_CLIENT');
+  for (const name of ['markdown', 'html', 'style']) expect((await failed()).join('\n')).toContain(`${name}.png`);
+});
+
+test('no other way in: an mdfile address, and looking up or copying an image', async () => {
+  const status = (url: string) => electronApp.evaluate(async ({ session }, address) =>
+    (await session.defaultSession.fetch(address)).status, url);
+  expect(await status(`mdfile:///%2F%2F${SHARE}/a.png`)).toBe(403);
+  expect(await status(`mdfile:///%5C%5C${SHARE}/a.png`)).toBe(403);
+  expect(await status(`mdfile:///${encodeURI(path.join(root, 'local bg.png').replace(/\\/g, '/'))}`)).toBe(200);
+
+  const result = await page.evaluate(({ basePath, relativePath }) =>
+    (window as unknown as { electronAPI: { file: { resolvePath: (p: unknown) => Promise<unknown> } } })
+      .electronAPI.file.resolvePath({ basePath, relativePath }), { basePath: path.join(root, 'README.md'), relativePath: `//${SHARE}/a.png` });
+  expect(result).toMatchObject({ success: false, isRefused: true });
+});

@@ -13,6 +13,7 @@ import os from 'os';
 import MarkdownIt from 'markdown-it';
 import { ImageReader, setImageScript, type ImageSource, toWarnings } from '../../../src/main/services/export/export-content';
 import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
+import { rememberOpened } from '../../../src/main/services/network-access';
 
 const md = new MarkdownIt({ html: true, linkify: true, typographer: true });
 const NAMES = ['plain.png', 'my image.png', 'C# notes.png', '100% done.png', 'this & that.png', 'copy (1).png', "it's.png", 'été.png'];
@@ -108,6 +109,10 @@ describe('ImageReader with a computer in the network that does not answer', () =
       return file.startsWith('\\\\silent') ? new Promise(() => { /* never answers */ }) : Promise.resolve('data:');
     });
     const from = { documentPath: 'C:\\docs\\doc.md' };
+    expect(await reader.read('//nas/share/a.png', from)).toBeNull(); // The reader opened nothing there
+    expect(asked).toEqual([]);
+    rememberOpened('//silent/badge');
+    rememberOpened('//nas/share');
     expect(await reader.read('//silent/badge/1.svg', from)).toBeNull();
     expect(await reader.read('//SILENT/badge/2%20b.svg', from)).toBeNull();
     expect(await reader.read('//nas/share/a.png', from)).toBe('data:');

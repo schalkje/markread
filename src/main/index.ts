@@ -6,6 +6,7 @@ import { registerIpcHandlers } from './ipc-handlers';
 import { registerExportHandlers } from './ipc/export-handlers';
 import { initLogger } from './logger';
 import { loadUIState } from './ui-state-manager';
+import { mayLoadFileUrl, mayRead } from './services/network-access';
 import { initAutoUpdater, cleanupAutoUpdater } from './auto-updater';
 import { initFileAssociations, setupMacOSFileHandler, parseFileFromArgs, handleFileOpen } from './file-associations';
 
@@ -62,6 +63,12 @@ app.whenReady().then(async () => {
     initFileAssociations(mainWindow);
     setupMacOSFileHandler(mainWindow);
 
+    // A document can name a file on another computer, also in a style, and the page asks for it
+    // before any script sees it
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: /^file:/i.test(details.url) && !mayLoadFileUrl(details.url) });
+    });
+
     // Register protocol handler for mdfile:// URLs on the default session
     // CRITICAL: Must register on the session object, not the global protocol object
     session.defaultSession.protocol.handle('mdfile', async (request) => {
@@ -82,6 +89,11 @@ app.whenReady().then(async () => {
         // Security check: Ensure we're only serving files (not a web request)
         if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
           console.error('[Protocol] Blocked attempt to access web URL via mdfile protocol:', filePath);
+          return new Response('Forbidden', { status: 403 });
+        }
+
+        if (!mayRead(filePath)) {
+          console.warn('[Protocol] Refused a file on another computer in the network');
           return new Response('Forbidden', { status: 403 });
         }
 

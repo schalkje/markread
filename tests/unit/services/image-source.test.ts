@@ -70,3 +70,9 @@ describe('readImage', () => {
     expect(noWeb).not.toHaveBeenCalled();
   });
 });
+
+it.runIf(process.platform === 'win32')('refuses an image on another computer in the network', async () => {
+  for (const src of ['file://blocked.invalid/share/a.png', 'mdfile:///%2F%2Fblocked.invalid/share/a.png', 'mdfile:///%5C%5Cblocked.invalid/share/a.png']) {
+    await expect(readImage(src, () => Promise.reject(new Error('not from the web')))).rejects.toThrow('another computer');
+  }
+});

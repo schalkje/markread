@@ -24,6 +24,12 @@ Images enhance documentation with visual content.
 ![Screenshot](../../screenshots/main.png)
 ```
 
+## Images on a Network Share
+
+MarkRead loads an image from another computer in the network, such as `//server/share/image.png`, only when
+you opened a file or folder on that same computer. Otherwise a document from somebody else could make
+Windows sign in to a computer of theirs. The place of the image then says that it was not loaded.
+
 ## Image Sizing
 
 While standard Markdown doesn't support sizing, you can use HTML:

@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
-### Fixed
-- **Home** disappears whenever a tab becomes active, also through the folder switcher and the shortcuts for tabs. It could stay in front of the tab.
-
 ## [0.10.0] - 2027-01-01
+
+### Security
+- A document can no longer make MarkRead contact another computer in the network through an image. Windows could send that computer a hash of your password. Images on a network share still show when you opened something from that same computer.
 
 ### Added
 - **Buttons on images**: hold the mouse over an image to copy it as PNG, save it, or open it in its own tab with zoom and dragging. An SVG can also be saved as PNG.
@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Copy Relative Path**, **Copy Absolute Path** and **Open in Windows Explorer** in the context menu of files, folders and tabs. A relative path starts at the open folder.
 
 ### Fixed
+- **Home** disappears whenever a tab becomes active, also through the folder switcher and the shortcuts for tabs. It could stay in front of the tab.
 - **Reveal in Sidebar** no longer crashes the application. It activates the tab, opens the folders above the file, and selects and scrolls to it, also when the file belongs to another open folder.
 - **Open Folder** and **Open File** in the File menu, and their shortcuts, work from every page instead of only from Home. An error while opening is shown.
 - **PDF export** embeds images whose name or folder contains spaces or other special characters. When an image or a diagram could not be included, the dialog after the export names it and the document it is in.
