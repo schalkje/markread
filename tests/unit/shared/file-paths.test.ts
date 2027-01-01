@@ -36,6 +36,12 @@ describe('getItemPaths (issue #35)', () => {
     expect(getItemPaths('guide/a.md', [], 'closed')).toEqual({ relative: 'guide/a.md' });
   });
 
+  it('knows a file from the computer in a tab of a repository', () => {
+    const file = 'C:\\work\\docs\\a.md';
+    expect(getItemPaths(file, [repo], 'repo')).toEqual({ absolute: file });
+    expect(getItemPaths(file, [repo, docs], 'repo')).toEqual({ relative: 'a.md', absolute: file });
+  });
+
   it('has nothing for a diagram, and the folder for the list of its files', () => {
     expect(getItemPaths('diagram://1/Flow', [docs], 'docs')).toEqual({});
     expect(getItemPaths('C:\\work\\docs\\guide/[Directory Index]', [docs], 'docs'))
