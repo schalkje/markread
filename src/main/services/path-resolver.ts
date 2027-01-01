@@ -57,7 +57,7 @@ export async function resolveLinkPath(basePath: string, relativePath: string): P
       };
     }
 
-    if (!mayRead(absolutePath, basePath)) {
+    if (!mayRead(absolutePath)) {
       return { success: false, isRefused: true, error: 'The file is on another computer in the network' };
     }
 

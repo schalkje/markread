@@ -11,15 +11,18 @@ import { fileURLToPath } from 'url';
 const openedHosts = new Set<string>();
 
 /**
- * The computer a complete path is on, or null for this one. `\\?\` and `\\.\` name devices:
- * of those only a drive is on this computer for certain.
+ * The computer a complete path is on, or null for this one. `\\?\` and `\\.\` name devices: of
+ * those only a drive, written in exactly one way, is on this computer for certain. With `..` in it
+ * such a path can still become one on another computer, so then it is none that can be opened.
  */
 export function networkHostOf(filePath: string): string | null {
-  const parts = filePath.replace(/\//g, '\\').match(/^\\\\+([^\\]*)\\*([^\\]*)\\*([^\\]*)/);
+  const path = filePath.replace(/\//g, '\\');
+  const parts = path.match(/^\\\\+([^\\]*)\\*([^\\]*)\\*([^\\]*)/);
   if (!parts) return null;
   const [, host, second, third] = parts;
+  if (path.split('\\').includes('..')) return '?';
   if (host !== '?' && host !== '.') return host.toLowerCase();
-  if (/^[a-z]:$/i.test(second)) return null;
+  if (/^\\\\[?.]\\[a-z]:(\\|$)/i.test(path)) return null;
   return (/^unc$/i.test(second) && third ? third : host).toLowerCase();
 }
 
@@ -29,11 +32,14 @@ export function rememberOpened(filePath: string): void {
   if (host && host !== '?' && host !== '.') openedHosts.add(host);
 }
 
-/** Ask this before touching a path that a document names; also looking whether it exists signs in */
-export function mayRead(filePath: string, documentPath?: string): boolean {
+/**
+ * Ask this before touching a path that a document names; also looking whether it exists signs in.
+ * Where the document is does not count: the name of a file in a repository can look like a path on
+ * another computer. Give it the path exactly as it is used.
+ */
+export function mayRead(filePath: string): boolean {
   const host = networkHostOf(filePath);
-  if (!host) return true;
-  return openedHosts.has(host) || (host !== '?' && host !== '.' && !!documentPath && networkHostOf(documentPath) === host);
+  return host === null || openedHosts.has(host);
 }
 
 /** The same for a `file:` address that the window wants to load */

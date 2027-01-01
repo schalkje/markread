@@ -18,6 +18,10 @@ describe('networkHostOf', () => {
     ['\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share', '?'],
     ['\\\\.\\pipe\\x', '.'],
     ['\\\\?\\C:\\a.png', null],
+    ['\\\\?\\\\C:\\..\\server\\share', '?'],
+    ['\\\\?\\C:\\..\\server\\share', '?'],
+    ['\\\\.\\\\C:\\..\\..\\UNC\\server\\share', '?'],
+    ['//opened/../server/share', '?'],
     ['//./C:/a.png', null],
     ['C:\\a.png', null],
     ['/home/a.png', null],
@@ -26,13 +30,9 @@ describe('networkHostOf', () => {
 });
 
 describe('mayRead', () => {
-  it('reads from this computer, and in the network only where the document is', () => {
+  it('reads from this computer only, when nothing else was opened', () => {
     expect(access.mayRead('C:\\a.png')).toBe(true);
     expect(access.mayRead('\\\\server\\x\\a.png')).toBe(false);
-    expect(access.mayRead('\\\\server\\x\\a.png', 'C:\\docs\\a.md')).toBe(false);
-    expect(access.mayRead('\\\\server\\x\\a.png', '\\\\other\\docs\\a.md')).toBe(false);
-    expect(access.mayRead('\\\\server\\x\\a.png', '//SERVER/docs/a.md')).toBe(true);
-    expect(access.mayRead('\\\\?\\GLOBALROOT\\x', '\\\\?\\GLOBALROOT\\y')).toBe(false);
   });
 
   it('reads from a computer that the reader opened something from', () => {
@@ -40,6 +40,7 @@ describe('mayRead', () => {
     access.rememberOpened('\\\\?\\GLOBALROOT\\x');
     expect(access.mayRead('//server/other/a.png')).toBe(true);
     expect(access.mayRead('//server.example/other/a.png')).toBe(false);
+    expect(access.mayRead('//server/../other/a.png')).toBe(false);
     expect(access.mayRead('\\\\?\\GLOBALROOT\\x')).toBe(false);
   });
 });
@@ -55,6 +56,7 @@ describe.runIf(process.platform === 'win32')('mayLoadFileUrl', () => {
     ['file:///%5C%5Cserver/share/a.png', false],
     ['file://', true],
     ['file://server', false],
+    ['file://./UNC/server/share/a.png', false],
   ])('%s: %s', (url, expected) => expect(access.mayLoadFileUrl(url)).toBe(expected));
 
   it('loads from a computer that was opened', () => {

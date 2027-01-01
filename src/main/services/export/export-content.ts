@@ -69,9 +69,8 @@ export class ImageReader {
 
   /** The file of an image as a data: address, or null when there is none to read */
   async read(src: string, source: ImageSource): Promise<string | null> {
-    const documentPath = typeof source === 'object' ? source.documentPath : undefined;
     for (const file of new Set(possibleFiles(src, source))) {
-      if (!mayRead(file, documentPath)) continue;
+      if (!mayRead(file)) continue;
       const host = /^[\\/]{2}([^\\/]+)/.exec(file)?.[1].toLowerCase();
       const data = host ? await this.readFromHost(file, host) : await this.readFile(file);
       if (data) return data;

@@ -3,6 +3,7 @@
  */
 
 import { readFile } from 'fs/promises';
+import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { mayRead } from './network-access';
 import { detectImageType, getImageType, pathOfMdFileUrl } from '../../shared/utils/images';
@@ -58,8 +59,9 @@ export async function readImage(src: string, fetchUrl: (url: string) => Promise<
     return withDetectedType(await readBody(response));
   }
 
-  const filePath = /^file:/i.test(src) ? fileURLToPath(src) : pathOfMdFileUrl(src);
-  if (!filePath) throw new Error('This is not an image');
+  const givenPath = /^file:/i.test(src) ? fileURLToPath(src) : pathOfMdFileUrl(src);
+  if (!givenPath) throw new Error('This is not an image');
+  const filePath = resolve(givenPath);
   if (!mayRead(filePath)) throw new Error('The image is on another computer in the network');
   const type = getImageType(filePath);
   const bytes = await readFile(filePath);

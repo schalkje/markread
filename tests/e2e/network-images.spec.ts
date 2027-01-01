@@ -30,7 +30,6 @@ test.beforeEach(async () => {
     '![local](local.png)',
     `![markdown](//${SHARE}/markdown.png)`,
     `<img alt="html" src="\\\\${SHARE}/html.png">`,
-    `<img alt="encoded" src="mdfile:///%2F%2F${SHARE}/encoded.png">`,
     `<div style="background-image: url(file://${SHARE}/style.png)">A box</div>`,
   ].join('\n\n'));
 
@@ -73,15 +72,24 @@ test('the page asks for no image in the network, and says so', async () => {
   for (const name of ['markdown', 'html', 'style']) expect((await failed()).join('\n')).toContain(`${name}.png`);
 });
 
-test('no other way in: an mdfile address, and looking up or copying an image', async () => {
+test('no other way in: an mdfile address, looking up an image, and copying one', async () => {
   const status = (url: string) => electronApp.evaluate(async ({ session }, address) =>
     (await session.defaultSession.fetch(address)).status, url);
   expect(await status(`mdfile:///%2F%2F${SHARE}/a.png`)).toBe(403);
   expect(await status(`mdfile:///%5C%5C${SHARE}/a.png`)).toBe(403);
+  // These become a path in the network only when `..` is worked out
+  expect(await status(`mdfile:///%5C%5C%3F%5C%5CC:%5C..%5C${SHARE}/a.png`)).toBe(403);
+  expect(await status(`mdfile:///%5C%5C.%5C%5CC:%5C..%5C..%5CUNC%5C${SHARE}/a.png`)).toBe(403);
   expect(await status(`mdfile:///${encodeURI(path.join(root, 'local bg.png').replace(/\\/g, '/'))}`)).toBe(200);
 
   const result = await page.evaluate(({ basePath, relativePath }) =>
     (window as unknown as { electronAPI: { file: { resolvePath: (p: unknown) => Promise<unknown> } } })
       .electronAPI.file.resolvePath({ basePath, relativePath }), { basePath: path.join(root, 'README.md'), relativePath: `//${SHARE}/a.png` });
   expect(result).toMatchObject({ success: false, isRefused: true });
+
+  // What the copy and save buttons of an image use
+  const copied = await page.evaluate((src) =>
+    (window as unknown as { exportApi: { readImage: (p: unknown) => Promise<unknown> } }).exportApi.readImage({ src }),
+  `file://${SHARE}/a.png`);
+  expect(copied).toMatchObject({ success: false, error: expect.stringContaining('another computer in the network') });
 });
