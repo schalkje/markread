@@ -73,12 +73,15 @@ test.beforeEach(async () => {
   page = await electronApp.firstWindow();
   await expect(page.locator('.folder-opener__button')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
-  await electronApp.evaluate(({ dialog, shell }, folder) => {
-    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
-    const list: string[] = [];
-    (globalThis as unknown as { shown: string[] }).shown = list;
-    shell.showItemInFolder = (p: string) => void list.push(p);
-  }, docs);
+  // Now and then Playwright loses its connection to the main process while the application starts
+  await expect(async () => {
+    await electronApp.evaluate(({ dialog, shell }, folder) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+      const list: string[] = [];
+      (globalThis as unknown as { shown: string[] }).shown = list;
+      shell.showItemInFolder = (p: string) => void list.push(p);
+    }, docs);
+  }).toPass({ timeout: 10000 });
   await page.evaluate(() => {
     const list: string[] = [];
     (window as unknown as { copied: string[] }).copied = list;
