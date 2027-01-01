@@ -47,5 +47,7 @@ describe('getItemPaths (issue #35)', () => {
     expect(getItemPaths('C:\\work\\docs\\guide/[Directory Index]', [docs], 'docs'))
       .toEqual({ relative: 'guide', absolute: 'C:\\work\\docs\\guide' });
     expect(getItemPaths('C:\\work\\docs/[Directory Index]', [docs], 'docs')).toEqual({ absolute: 'C:\\work\\docs' });
+    expect(getItemPaths('C:\\work\\docs/[Folder Overview]', [docs], 'docs')).toEqual({ absolute: 'C:\\work\\docs' });
+    expect(getItemPaths('D:/[Directory Index]', [docs], 'docs')).toEqual({ absolute: 'D:\\' });
   });
 });

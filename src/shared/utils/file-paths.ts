@@ -11,8 +11,9 @@ export interface ItemPaths {
   absolute?: string;
 }
 
-const DIRECTORY_LISTING = /[/\\]?\[Directory Index\]$/;
-const WINDOWS_PATH = /^([a-z]:[/\\]|\\\\|\/\/)/i;
+// The name that a tab gives to the page of a folder itself
+const FOLDER_PAGE = /[/\\]?\[(Directory Index|Folder Overview)\]$/;
+const WINDOWS_PATH = /^([a-z]:([/\\]|$)|\\\\|\/\/)/i;
 
 /**
  * What can be copied and shown of a path in the file tree or a tab. `folderId` is the open folder
@@ -20,7 +21,7 @@ const WINDOWS_PATH = /^([a-z]:[/\\]|\\\\|\/\/)/i;
  */
 export function getItemPaths(itemPath: string, folders: RevealFolder[], folderId?: string | null): ItemPaths {
   if (itemPath.startsWith('diagram://')) return {};
-  const path = itemPath.replace(DIRECTORY_LISTING, '');
+  const path = itemPath.replace(FOLDER_PAGE, '');
 
   // A file of a connected repository has its path in there, and is not on the computer. A tab of a
   // repository can hold a file from the computer too.
@@ -30,7 +31,7 @@ export function getItemPaths(itemPath: string, folders: RevealFolder[], folderId
     return path ? { relative: path.replace(/\\/g, '/').replace(/^\/+/, '') } : {};
   }
 
-  const absolute = isWindows ? path.replace(/\//g, '\\') : path;
+  const absolute = isWindows ? path.replace(/\//g, '\\').replace(/^[a-z]:$/i, '$&\\') : path;
   const local = folders.filter((folder) => folder.type === 'local');
   const holder = local.find((folder) => folder.id === findRevealFolderId(local, folderId ?? '', path));
   if (!holder) return { absolute };
