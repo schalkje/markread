@@ -86,3 +86,33 @@
   --action-hover-text: #e6edf3;
   --action-active-bg: rgba(255, 255, 255, 0.12);
 }
+
+/* The buttons and links on an image, see image-overlay.ts (issue #34) */
+.image-overlay {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  user-select: none;
+}
+
+.image-overlay .diagram-actions--visible {
+  pointer-events: auto;
+}
+
+/* Over an SVG with links, the bar would be in the way of those */
+.image-overlay--above .diagram-actions {
+  top: auto;
+  right: 0;
+  bottom: 100%;
+}
+
+.image-overlay--below .diagram-actions {
+  top: 100%;
+  right: 0;
+  bottom: auto;
+}
+
+.image-overlay--narrow .diagram-actions {
+  right: auto;
+  left: 0;
+}

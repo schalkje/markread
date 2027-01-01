@@ -89,7 +89,11 @@ app.whenReady().then(async () => {
 
         // Use net.fetch to load the file - pathToFileURL handles encoding properly
         const fileUrl = pathToFileURL(filePath).href;
-        return await net.fetch(fileUrl);
+        const response = await net.fetch(fileUrl);
+        // Without this the page keeps showing an image as it was when it was first read (issue #34)
+        const headers = new Headers(response.headers);
+        headers.set('Cache-Control', 'no-store');
+        return new Response(response.body, { status: response.status, headers });
       } catch (error) {
         console.error('[Protocol] Error serving local file:', error);
         return new Response('File not found', { status: 404 });

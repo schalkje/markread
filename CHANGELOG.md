@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+### Added
+- **Buttons on images**: hold the mouse over an image to copy it as PNG, save it, or open it in its own tab with zoom and dragging. An SVG can also be saved as PNG.
+- **Links in SVG images** can be clicked, and show their address, like the links in a Mermaid diagram.
+
 ### Fixed
 - **Reveal in Sidebar** no longer crashes the application. It activates the tab, opens the folders above the file, and selects and scrolls to it, also when the file belongs to another open folder.
 - **Open Folder** and **Open File** in the File menu, and their shortcuts, work from every page instead of only from Home. An error while opening is shown.
@@ -19,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A link that opens a document in a new tab goes to its heading, also when the document was not open yet.
 
 ### Changed
+- **A link to an SVG file** shows the drawing in its own tab, instead of its text without colours.
 - **External links** open in your browser after a question that shows the address. Choose "Don't ask again" to skip it, or turn it on again under Settings > Behavior.
 
 ## [0.9.0] - 2026-09-27

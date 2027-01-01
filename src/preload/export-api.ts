@@ -56,6 +56,13 @@ export interface ExportAPI {
     error?: string;
   }>;
 
+  // Issue #34: `src` is the address of an image in the page
+  readImage: (payload: { src: string }) => Promise<{ success: boolean; dataUrl?: string; error?: string }>;
+  saveImage: (payload: {
+    src: string;
+    pngDataBase64?: string; // An SVG as a picture
+  }) => Promise<{ success: boolean; cancelled?: boolean; error?: string }>;
+
   // Cancel Export
   cancelExport: (jobId: string) => Promise<{ success: boolean; error?: string }>;
 
@@ -92,6 +99,8 @@ export function exposeExportAPI(): void {
     exportFolderToPdf: (payload) => ipcRenderer.invoke('export:pdf:folder', payload),
     exportSingleFileToPdf: (payload) => ipcRenderer.invoke('export:pdf:singleFile', payload),
     saveDiagram: (payload) => ipcRenderer.invoke('diagram:save', payload),
+    readImage: (payload) => ipcRenderer.invoke('image:read', payload),
+    saveImage: (payload) => ipcRenderer.invoke('image:save', payload),
     cancelExport: (jobId) => ipcRenderer.invoke('export:cancel', { jobId }),
     getSettings: () => ipcRenderer.invoke('export:settings:get'),
     updateSettings: (settings) => ipcRenderer.invoke('export:settings:update', { settings }),

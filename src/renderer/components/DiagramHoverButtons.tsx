@@ -23,18 +23,18 @@ const ICONS = {
 };
 
 /**
- * Creates the hover button bar HTML to inject into each diagram
+ * Creates the hover button bar HTML to inject into each diagram, or on an image, which has no code
  */
-function createButtonBarHTML(): string {
+export function createButtonBarHTML(withCode = true): string {
   return `<div class="diagram-actions" role="toolbar" aria-label="Diagram actions">
     <button class="diagram-actions__button" data-action="copy-png" title="Copy as PNG" type="button">
       ${ICONS.png}
       <span class="diagram-actions__label">PNG</span>
     </button>
-    <button class="diagram-actions__button" data-action="copy-code" title="Copy Code" type="button">
+    ${withCode ? `<button class="diagram-actions__button" data-action="copy-code" title="Copy Code" type="button">
       ${ICONS.code}
       <span class="diagram-actions__label">Code</span>
-    </button>
+    </button>` : ''}
     <button class="diagram-actions__button" data-action="download" title="Save diagram" type="button">
       ${ICONS.download}
       <span class="diagram-actions__label">Save</span>
