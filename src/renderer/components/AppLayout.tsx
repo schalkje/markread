@@ -3302,13 +3302,15 @@ const AppLayout: React.FC = () => {
     // The user can open a document from the tree in the meantime, and then the folder stays
     const { tabs, getActiveTab } = useTabsStore.getState();
     if (getActiveTab()?.folderId === folder.id) return;
-    const hasTabs = Array.from(tabs.values()).some((t) => t.folderId === folder.id);
+    const staysOpen = !!openedFolder || Array.from(tabs.values()).some((t) => t.folderId === folder.id);
 
     const { folders, activeFolderId, removeFolder } = useFoldersStore.getState();
-    if (activeFolderId === folder.id && (!previousFolderId || folders.some((f) => f.id === previousFolderId))) {
+    // Without an earlier folder, one that stays open also stays active (issue #43)
+    const canGoBack = previousFolderId ? folders.some((f) => f.id === previousFolderId) : !staysOpen;
+    if (activeFolderId === folder.id && canGoBack) {
       useFoldersStore.setState({ activeFolderId: previousFolderId });
     }
-    if (!openedFolder && !hasTabs) removeFolder(folder.id);
+    if (!staysOpen) removeFolder(folder.id);
   };
 
   /** Show one system dialog at a time, and report a failure (issue #32) */
