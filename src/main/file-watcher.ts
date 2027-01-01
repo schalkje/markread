@@ -90,11 +90,9 @@ class FolderWatcher {
       const folder = name === '' ? '' : path.dirname(name) === '.' ? '' : path.dirname(name);
       const kind = name === '' ? 'folder' : (await this.list(folder, listings))?.get(path.basename(name));
       if (kind === 'file' && isMarkdown(name)) {
-        const isKnown = this.files.has(name);
         const state = await this.stateOf(name);
         if (state === null) continue; // It went away again, which gives its own event
-        this.files.set(name, state);
-        this.send(isKnown ? 'change' : 'add', name);
+        this.update(name, state);
       } else {
         const listing = kind === 'folder' ? await this.list(name, listings) : null;
         this.compare(name, listing ? await this.findFiles(name, listing, listings) : new Map());
@@ -109,12 +107,15 @@ class FolderWatcher {
       this.files.delete(file);
       this.send('unlink', file);
     }
-    for (const [file, state] of found) {
-      const before = this.files.get(file);
-      this.files.set(file, state);
-      if (before === undefined) this.send('add', file);
-      else if (before !== state) this.send('change', file);
-    }
+    for (const [file, state] of found) this.update(file, state);
+  }
+
+  /** Windows also tells that a file was read, or that its attributes changed: that is no change */
+  private update(file: string, state: string): void {
+    const before = this.files.get(file);
+    this.files.set(file, state);
+    if (before === undefined) this.send('add', file);
+    else if (before !== state) this.send('change', file);
   }
 
   private send(type: EventType, name: string): void {
@@ -166,7 +167,10 @@ class FolderWatcher {
 
 const activeWatchers = new Map<string, FolderWatcher>();
 
-/** Start watching a folder for file changes */
+/**
+ * Start watching a folder for file changes. One that cannot be watched, such as some folders on a
+ * network drive, still opens: that only gives `file:watchError`.
+ */
 export async function startWatching(config: FileWatcherConfig, window: BrowserWindow): Promise<void> {
   const { watcherId, folderPath, debounceMs } = config;
   await stopWatching(watcherId);
@@ -174,16 +178,21 @@ export async function startWatching(config: FileWatcherConfig, window: BrowserWi
   const send = (channel: string, data: object) => {
     if (!window.isDestroyed()) window.webContents.send(channel, { watcherId, ...data });
   };
-  activeWatchers.set(watcherId, new FolderWatcher(
-    folderPath,
-    debounceMs,
-    (eventType, filePath) => send('file:changed', { filePath, eventType, modificationTime: Date.now() }),
-    (error) => {
-      console.error(`[file-watcher] ${folderPath} is not watched any more:`, error);
-      activeWatchers.delete(watcherId);
-      send('file:watchError', { error: error.message });
-    },
-  ));
+  const fail = (error: Error) => {
+    console.error(`[file-watcher] ${folderPath} is not watched:`, error);
+    activeWatchers.delete(watcherId);
+    send('file:watchError', { error: error.message });
+  };
+  try {
+    activeWatchers.set(watcherId, new FolderWatcher(
+      folderPath,
+      debounceMs,
+      (eventType, filePath) => send('file:changed', { filePath, eventType, modificationTime: Date.now() }),
+      fail,
+    ));
+  } catch (error) {
+    fail(error as Error);
+  }
 }
 
 /** Stop watching a folder */

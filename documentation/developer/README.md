@@ -63,7 +63,6 @@ MarkRead is built with:
 - **markdown-it 14.1** - Markdown processor
 - **Highlight.js 11.11** - Syntax highlighting
 - **Mermaid 11.12** - Diagram rendering
-- **Chokidar 5.0** - File system watching
 
 ## Project Structure
 
@@ -114,7 +113,8 @@ The application uses markdown-it for parsing and rendering markdown, with plugin
 - Task lists, tables, and more
 
 ### File Watching
-Chokidar monitors the file system for changes and triggers updates in real-time.
+Windows watches an open folder (`fs.watch` in `src/main/file-watcher.ts`), and changes show right away. Links in the
+folder are never followed: one can lead to another computer in the network.
 
 ## Contributing
 

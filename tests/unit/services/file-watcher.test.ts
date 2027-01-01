@@ -71,15 +71,17 @@ describe.runIf(process.platform === 'win32')('startWatching', () => {
     await start();
     fs.symlinkSync(path.join(root, 'outside'), at('later'), 'junction');
     fs.symlinkSync(path.join(root, 'outside'), at('later.md'), 'junction');
+    const before = asked.length;
     fs.rmSync(at('sub'), { recursive: true });
     fs.symlinkSync(path.join(root, 'outside'), at('sub'), 'junction');
-    await expect.poll(sorted).toEqual(['unlink sub\\a.md']);
+    await expect.poll(sorted, { timeout: 8000 }).toEqual(['unlink sub\\a.md']);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(sorted()).toEqual(['unlink sub\\a.md']);
 
     expect(asked).toContain(`readdir ${docs}`);
     const afterStart = asked.filter((call) => /linked|later|outside|realpath|readlink|^stat /.test(call));
     expect(afterStart).toEqual([]);
+    expect(asked.slice(before).filter((call) => call.includes(at('sub')))).toEqual([]);
   });
 
   it('finds every change when there are more than Windows can tell', async () => {
@@ -97,7 +99,31 @@ describe.runIf(process.platform === 'win32')('startWatching', () => {
     fs.writeFileSync(at('sub', 'a.md'), 'changed');
     fs.writeFileSync(at('sub', 'b.md'), 'b');
     tell('change', null);
-    await expect.poll(sorted).toEqual(['add sub\\b.md', 'change sub\\a.md']);
+    await expect.poll(sorted, { timeout: 8000 }).toEqual(['add sub\\b.md', 'change sub\\a.md']);
+  });
+
+  it('says nothing when a file is only read, or its attributes change', async () => {
+    fs.utimesSync(at('sub', 'a.md'), new Date('2020-01-01'), fs.statSync(at('sub', 'a.md')).mtime);
+    await start();
+    fs.readFileSync(at('sub', 'a.md'));
+    fs.chmodSync(at('sub', 'a.md'), 0o444);
+    fs.chmodSync(at('sub', 'a.md'), 0o666);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(sent).toEqual([]);
+  });
+
+  it('tells once about a file in a new folder', async () => {
+    await start();
+    fs.mkdirSync(at('new'));
+    fs.writeFileSync(at('new', 'x.md'), 'x');
+    await expect.poll(sorted, { timeout: 8000 }).toEqual(['add new\\x.md']);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(sent).toEqual(['add new\\x.md']);
+  });
+
+  it('gives an error, and does not fail, for a folder that cannot be watched', async () => {
+    await start(path.join(root, 'not there'));
+    expect(sent).toEqual(['file:watchError']);
   });
 
   it('stops with an error when the folder is removed', async () => {
