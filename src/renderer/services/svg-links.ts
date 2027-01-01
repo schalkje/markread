@@ -90,18 +90,23 @@ function cleanRules(parent: CSSStyleSheet | CSSGroupingRule): void {
   }
 }
 
+/**
+ * The copy is in a shadow tree and not the root of its document: `:root` would not find it, and
+ * `:host`, which finds nothing in an SVG, would find the element around it.
+ */
+const asInOwnDocument = (css: string): string =>
+  css.replace(/:root\b/gi, `[${ROOT}]`).replace(/:host(-context)?\b/gi, ':not(*)');
+
 /** The styles of an SVG without what loads something. They are read in a document that shows nothing. */
 function cleanStyles(css: string): string {
-  // The copy is not the root of its document, so `:root` would not find it
-  css = css.replace(/:root\b/gi, `[${ROOT}]`);
-  if (!loads(css)) return css;
+  if (!loads(css)) return asInOwnDocument(css);
   const inert = document.implementation.createHTMLDocument('');
   const element = inert.createElement('style');
   element.textContent = css;
   inert.head.append(element);
   if (!element.sheet) return '';
   cleanRules(element.sheet);
-  return Array.from(element.sheet.cssRules).map((rule) => rule.cssText).join('\n');
+  return asInOwnDocument(Array.from(element.sheet.cssRules).map((rule) => rule.cssText).join('\n'));
 }
 
 function cleanStyleAttribute(css: string): string {

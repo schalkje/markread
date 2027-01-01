@@ -157,7 +157,10 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
+  // Now and then the application does not close, also without an image: stop it then
+  const stop = setTimeout(() => electronApp?.process().kill(), 5000);
   await electronApp?.close();
+  clearTimeout(stop);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -511,6 +514,7 @@ const LINK_CASES: Record<string, string> = {
   'a mask and a clip': '<a href="a.md"><mask id="m"><rect width="600" height="200" fill="white"/></mask><rect width="50" height="50" mask="url(#m)"/></a><clipPath id="c"><rect x="300" width="50" height="200"/></clipPath><a href="b.md"><rect x="200" width="300" height="200" clip-path="url(#c)"/></a>',
   'shapes used from the file': '<defs><rect id="r" width="100" height="80"/></defs><a href="a.md"><use href="#r" x="50" y="20"/></a><use href="#r" x="100" y="60"/>',
   'a class with an escape in its style': '<style>.\\31 a { display: none }</style><a href="a.md"><rect width="300" height="200"/></a><a class="1a" href="hidden.md"><rect width="300" height="200"/></a>',
+  'a style for the element around it': '<style>:host { width: 1200px !important; right: auto !important } :h\\6fst { left: 99px !important }</style><a href="a.md"><rect width="300" height="100"/></a>',
   'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
 };
 test('AC1: a link is where a browser has it', async () => {
@@ -688,7 +692,10 @@ test('AC1: after a refresh, a changed SVG in the document shows as it is now', a
   expect(await colourAt(image('A drawing'), { x: 25, y: 25 })).toEqual([191, 219, 254]);
   write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('#bfdbfe', '#bbf7d0'));
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:refresh')));
-  await expect.poll(() => colourAt(image('A drawing'), { x: 25, y: 25 })).toEqual([187, 247, 208]);
+  // The page is drawn again, and has no image for a moment
+  await expect(async () => {
+    expect(await colourAt(image('A drawing'), { x: 25, y: 25 })).toEqual([187, 247, 208]);
+  }).toPass({ timeout: 5000 });
 });
 
 test('AC6: choosing a file in the tree from the tab of a drawing keeps the tree', async () => {

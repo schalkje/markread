@@ -97,6 +97,10 @@ describe('createLinkCopy', () => {
     expect(copy).not.toContain('x.test');
   });
 
+  it('does not reach the element around it', () => {
+    expect(copyOf(`<style>:host { left: 9px } :HOST(.x), :host-context(a) { left: 9px }</style>${LINK}`)).not.toMatch(/:host/i);
+  });
+
   it('keeps a style that uses a gradient of the SVG itself', () => {
     const copy = copyOf(`<style>.bg { fill: url(#g) } .off { display: none; fill: url( "#g" ) }</style>${LINK}`);
     expect(copy).toContain('display: none');
