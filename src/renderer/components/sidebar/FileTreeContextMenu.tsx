@@ -8,6 +8,7 @@
  */
 
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { ItemPaths } from '@shared/utils/file-paths';
 import { useMenuPosition } from '../../hooks/useMenuPosition';
 import { PathMenuItems } from '../PathMenuItems';
@@ -121,7 +122,8 @@ export const FileTreeContextMenu: React.FC<FileTreeContextMenuProps> = ({
     onHide();
   };
 
-  return (
+  // Over the whole page: inside the sidebar or the tab bar, the title bar would lie over it
+  return createPortal(
     <div
       ref={menuRef}
       className="file-tree-context-menu"
@@ -218,7 +220,8 @@ export const FileTreeContextMenu: React.FC<FileTreeContextMenuProps> = ({
 
       {(paths.relative || paths.absolute) && <div className="file-tree-context-menu__separator" />}
       <PathMenuItems paths={paths} menuClass="file-tree-context-menu" onHide={onHide} />
-    </div>
+    </div>,
+    document.body
   );
 };
 

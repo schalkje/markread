@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { ItemPaths } from '@shared/utils/file-paths';
 import { useMenuPosition } from '../../hooks/useMenuPosition';
 import { PathMenuItems } from '../PathMenuItems';
@@ -96,7 +97,8 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
     onHide();
   };
 
-  return (
+  // Over the whole page: inside the sidebar or the tab bar, the title bar would lie over it
+  return createPortal(
     <div
       ref={menuRef}
       className="tab-context-menu"
@@ -147,7 +149,8 @@ export const TabContextMenu: React.FC<TabContextMenuProps> = ({
 
       {(paths.relative || paths.absolute) && <div className="tab-context-menu__divider" />}
       <PathMenuItems paths={paths} menuClass="tab-context-menu" onHide={onHide} />
-    </div>
+    </div>,
+    document.body
   );
 };
 

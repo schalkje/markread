@@ -198,6 +198,17 @@ test('AC8: the whole menu is in the window', async () => {
   await inWindow(page.getByTestId('tab-context-menu'));
   await entry(SHOW).click();
   await expect.poll(shown).toEqual([page1]);
+  // A click fails when the title bar lies over the entry
+  await tab('page one').dispatchEvent('contextmenu', { button: 2, clientX: 300, clientY: 50 });
+  await page.getByTestId('tab-context-menu-close').click({ timeout: 3000 });
+  await expect(tab('page one')).toHaveCount(0);
+  await row(page1).dispatchEvent('contextmenu', { button: 2, clientX: 100, clientY: 150 });
+  await inWindow(page.getByTestId('file-tree-context-menu'));
+  await page.getByTestId('file-context-menu-open-new-tab').click({ timeout: 3000 });
+  await expect(tab('page one')).toHaveCount(1);
+  await row(page1).dispatchEvent('contextmenu', { button: 2, clientX: 100, clientY: 150 });
+  await page.getByTestId('file-context-menu-open').click({ timeout: 3000 });
+  await expect(page.getByTestId('file-tree-context-menu')).toHaveCount(0);
 });
 
 test('AC7: a long path stays in the message', async () => {
