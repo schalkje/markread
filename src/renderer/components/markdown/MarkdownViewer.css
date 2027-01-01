@@ -230,6 +230,13 @@
 }
 
 /* Error state */
+.markdown-viewer__error-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 101; /* Above the scrollbars */
+  background: inherit;
+}
+
 .markdown-viewer--error {
   display: flex;
   align-items: center;

@@ -116,6 +116,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   const contentARef = useRef<HTMLDivElement>(null);
   const contentBRef = useRef<HTMLDivElement>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [isRendering, setIsRendering] = useState(false);
 
   // Double-buffer state for smooth page transitions
@@ -751,6 +752,9 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           return;
         }
 
+        // Issue #47: the page was emptied by an error, so its scroll position has to come back
+        const isAfterError = targetBuffer === activeBuffer && bufferContentRef.current[targetBuffer] === null;
+
         // Step 2: Insert HTML into DOM (hidden buffer if transitioning)
         targetContentElement.innerHTML = html;
         console.log('[MarkdownViewer] HTML inserted into content wrapper', targetBuffer);
@@ -814,6 +818,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           setIsRendering(false);
           onRenderComplete?.();
           setRenderVersion((v) => v + 1); // Issue #25: outline re-reads the active buffer
+          if (isAfterError) targetElement.scrollTo({ top: scrollTop ?? 0, left: scrollLeft ?? 0, behavior: 'instant' });
 
           // Issue #29: align the deep-link heading now (the hidden buffer is laid out)
           // and once more when the content height stabilises
@@ -844,14 +849,15 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           setRenderError(err instanceof Error ? err.message : 'Failed to render markdown');
           setIsRendering(false);
 
-          // IMPORTANT: Mark buffer as ready even on error, so overlay doesn't get stuck
-          // The error state will be shown to the user via the error UI
-          const needsScrollRestoration = (scrollTop !== undefined && scrollTop > 0) ||
-                                          (scrollLeft !== undefined && scrollLeft > 0);
-          if (!needsScrollRestoration) {
-            console.log('[MarkdownViewer] Error occurred, but marking buffer ready to complete transition');
-            setPreparedBufferReady(true);
-          }
+          // Issue #47: leave no half page behind the error screen, for the outline or a search
+          targetContentElement.innerHTML = '';
+          bufferHeadingsRef.current[targetBuffer] = [];
+          bufferFilePathRef.current[targetBuffer] = null; // Keeps a deep link for the next attempt
+          bufferContentRef.current[targetBuffer] = null;
+          setRenderVersion((v) => v + 1);
+
+          // Also on an error the buffers change places. An empty page has no scroll position to wait for.
+          setPreparedBufferReady(true);
         }
       }
     };
@@ -870,7 +876,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         lastRenderRef.current = null;
       }
     };
-  }, [filePath, isLoading, preparingBuffer, activeBuffer, modificationTimestamp]);
+  }, [filePath, isLoading, preparingBuffer, activeBuffer, modificationTimestamp, retryCount]);
   // NOTE: Removed scrollTop, scrollLeft, onRenderComplete, isTransitioning, and content from dependencies
   // because they can change during rendering and cause unwanted cancellations.
   // - content: AppLayout may pass a new string instance even if file content hasn't changed, causing unnecessary re-renders
@@ -976,6 +982,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     // alignment) are published once when that buffer is swapped in.
     const activeElement = (activeBuffer === 'A' ? bufferARef : bufferBRef).current;
     if (activeElement && element !== activeElement) return;
+    if (bufferContentRef.current[activeBuffer] === null) return; // Emptied by an error (issue #47)
 
     const scrollTop = element.scrollTop;
     const scrollLeft = element.scrollLeft;
@@ -1098,7 +1105,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       resizeObserver.disconnect();
       clearTimeout(timeoutId);
     };
-  }, [content, zoomLevel, activeBuffer, findInPageQuery, findInPageTotalMatches, findInPageCurrentIndex]); // T025: Update markers when search state changes
+  }, [content, zoomLevel, activeBuffer, renderVersion, findInPageQuery, findInPageTotalMatches, findInPageCurrentIndex]); // T025: Update markers when search state changes
 
   // T051i: Mouse wheel zoom with Ctrl+Scroll (smooth, synchronous)
   useEffect(() => {
@@ -1565,18 +1572,21 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   };
 
 
-  // T040: Handle error state (still early return for errors)
-  if (error || renderError) {
-    return (
-      <div className="markdown-viewer markdown-viewer--error">
-        <div className="markdown-viewer__error">
-          <h3>Failed to Render Markdown</h3>
-          <p>{error || renderError}</p>
-          <button onClick={() => setRenderError(null)} type="button">Retry</button>
-        </div>
-      </div>
-    );
-  }
+  const retry = () => {
+    lastRenderRef.current = null; // Otherwise it counts as drawn already
+    setRetryCount((count) => count + 1);
+  };
+
+  const errorScreen = (error || renderError) && (
+    <div className="markdown-viewer__error">
+      <h3>Failed to Render Markdown</h3>
+      <p>{error || renderError}</p>
+      <button onClick={retry} type="button">Retry</button>
+    </div>
+  );
+
+  // T040: Handle error state (still early return for errors of the file itself)
+  if (error) return <div className="markdown-viewer markdown-viewer--error">{errorScreen}</div>;
 
   // T040: Loading state (now rendered as overlay, not early return)
 
@@ -1665,6 +1675,9 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           </div>
         </div>
       )}
+
+      {/* On top of the buffers, which the next document needs (issue #47) */}
+      {errorScreen && !isLoading && <div className="markdown-viewer__error-overlay markdown-viewer--error">{errorScreen}</div>}
 
       {/* Optional overlay during transition */}
       {showOverlay && overlaySnapshot && (
