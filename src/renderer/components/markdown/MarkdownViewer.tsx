@@ -116,6 +116,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   const contentARef = useRef<HTMLDivElement>(null);
   const contentBRef = useRef<HTMLDivElement>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [isRendering, setIsRendering] = useState(false);
 
   // Double-buffer state for smooth page transitions
@@ -844,14 +845,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           setRenderError(err instanceof Error ? err.message : 'Failed to render markdown');
           setIsRendering(false);
 
-          // IMPORTANT: Mark buffer as ready even on error, so overlay doesn't get stuck
-          // The error state will be shown to the user via the error UI
-          const needsScrollRestoration = (scrollTop !== undefined && scrollTop > 0) ||
-                                          (scrollLeft !== undefined && scrollLeft > 0);
-          if (!needsScrollRestoration) {
-            console.log('[MarkdownViewer] Error occurred, but marking buffer ready to complete transition');
-            setPreparedBufferReady(true);
-          }
+          // Issue #47: leave no half page behind the error screen, for the outline or a search
+          targetContentElement.innerHTML = '';
+          bufferHeadingsRef.current[targetBuffer] = [];
+          setRenderVersion((v) => v + 1);
+
+          // Also on an error the buffers change places. An empty page has no scroll position to wait for.
+          setPreparedBufferReady(true);
         }
       }
     };
@@ -870,7 +870,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         lastRenderRef.current = null;
       }
     };
-  }, [filePath, isLoading, preparingBuffer, activeBuffer, modificationTimestamp]);
+  }, [filePath, isLoading, preparingBuffer, activeBuffer, modificationTimestamp, retryCount]);
   // NOTE: Removed scrollTop, scrollLeft, onRenderComplete, isTransitioning, and content from dependencies
   // because they can change during rendering and cause unwanted cancellations.
   // - content: AppLayout may pass a new string instance even if file content hasn't changed, causing unnecessary re-renders
@@ -1565,18 +1565,21 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   };
 
 
-  // T040: Handle error state (still early return for errors)
-  if (error || renderError) {
-    return (
-      <div className="markdown-viewer markdown-viewer--error">
-        <div className="markdown-viewer__error">
-          <h3>Failed to Render Markdown</h3>
-          <p>{error || renderError}</p>
-          <button onClick={() => setRenderError(null)} type="button">Retry</button>
-        </div>
-      </div>
-    );
-  }
+  const retry = () => {
+    lastRenderRef.current = null; // Otherwise it counts as drawn already
+    setRetryCount((count) => count + 1);
+  };
+
+  const errorScreen = (error || renderError) && (
+    <div className="markdown-viewer__error">
+      <h3>Failed to Render Markdown</h3>
+      <p>{error || renderError}</p>
+      <button onClick={retry} type="button">Retry</button>
+    </div>
+  );
+
+  // T040: Handle error state (still early return for errors of the file itself)
+  if (error) return <div className="markdown-viewer markdown-viewer--error">{errorScreen}</div>;
 
   // T040: Loading state (now rendered as overlay, not early return)
 
@@ -1665,6 +1668,9 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           </div>
         </div>
       )}
+
+      {/* On top of the buffers, which the next document needs (issue #47) */}
+      {errorScreen && <div className="markdown-viewer__error-overlay markdown-viewer--error">{errorScreen}</div>}
 
       {/* Optional overlay during transition */}
       {showOverlay && overlaySnapshot && (
