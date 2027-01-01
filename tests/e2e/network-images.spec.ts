@@ -108,7 +108,7 @@ test('a computer that the reader opened something from may be used', async () =>
   ];
   for (const [host, method, name] of ways) {
     expect(await lookUp(host)).toMatchObject({ isRefused: true });
-    await open(method, { [name]: `//${host}/no-such-share/docs` });
+    await open(method, { includeHidden: false, [name]: `//${host}/no-such-share/docs` });
     expect(await lookUp(host)).toMatchObject({ success: true, exists: false });
   }
 });
