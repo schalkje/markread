@@ -75,6 +75,14 @@ describe('createLinkCopy', () => {
     expect(performance.now() - start).toBeLessThan(3000);
   });
 
+  it('takes no long time for many parts, and finds the links in parts of parts', () => {
+    const many = `<defs><g id="big">${'<g/>'.repeat(2000)}</g><g id="p">${LINK}</g><g id="q"><use href="#p"/></g></defs>`;
+    const start = performance.now();
+    const copy = createLinkCopy(svg(many + '<use href="#big"/>'.repeat(1500) + '<use href="#p"/>'.repeat(150) + '<use href="#q"/>'), size)!;
+    expect(performance.now() - start).toBeLessThan(8000);
+    expect(copy.querySelectorAll('svg > g a')).toHaveLength(151);
+  });
+
   it('has the coordinates of the image', () => {
     expect(createLinkCopy(svg(LINK, 'width="300" height="150"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
     // A browser does not scale these with the image

@@ -16,7 +16,7 @@ import { listenForLinks, type LinkSource } from './follow-link';
 /** Larger ones stay an image without links, to keep the page fast */
 const MAX_LENGTH = 5 * 1024 * 1024;
 const MAX_ELEMENTS = 10000;
-/** Elements times style rules */
+/** Elements times the selectors of all style rules */
 const MAX_MATCHES = 3000000;
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -246,20 +246,33 @@ const moves = (style: CSSStyleDeclaration): boolean =>
   Array.from(style).some((name) => MOVES_ROOT.test(name) && !NOTHING.test(style.getPropertyValue(name)));
 const setsFontSize = (style: CSSStyleDeclaration): boolean => !['', '16px'].includes(style.getPropertyValue('font-size'));
 
+/** The styles that an element of the file has itself and gets from the rules */
+function stylesOf(element: Element, rules: CSSRule[]): CSSStyleDeclaration[] {
+  const inert = document.implementation.createHTMLDocument('').createElement('div');
+  inert.style.cssText = element.getAttribute('style') ?? '';
+  const matches = (selector: string) => {
+    try {
+      return element.matches(selector);
+    } catch {
+      return false; // A browser skips what it does not know
+    }
+  };
+  return [inert.style, ...rules
+    .filter((rule) => 'selectorText' in rule && matches((rule as CSSStyleRule).selectorText))
+    .map((rule) => (rule as CSSStyleRule).style)];
+}
+
+const countSelectors = (rules: CSSRule[]): number =>
+  rules.reduce((sum, rule) => sum + ('selectorText' in rule ? (rule as CSSStyleRule).selectorText.split(',').length : 1), 0);
+
 /** Whether all in the SVG stays where it is, whatever the size of the window, and the whole fills the image */
 function isInPlace(root: Element, rules: CSSRule[]): boolean {
-  const inert = document.implementation.createHTMLDocument('').createElement('div');
-  inert.style.cssText = root.getAttribute('style') ?? '';
-  const ofRoot = [inert.style];
   for (const rule of rules) {
     if (/^@(container|scope)/i.test(rule.cssText.slice(0, 10))) return false;
     if ('media' in rule && SIZE_IN_CONDITION.test((rule as CSSMediaRule).media.mediaText)) return false;
-    if ('keyText' in rule) {
-      if (!Array.from((rule as CSSKeyframeRule).style).every((name) => STAYS_IN_PLACE.test(name))) return false;
-    } else if ('selectorText' in rule && matching(root.ownerDocument, (rule as CSSStyleRule).selectorText).includes(root)) {
-      ofRoot.push((rule as CSSStyleRule).style);
-    }
+    if ('keyText' in rule && !Array.from((rule as CSSKeyframeRule).style).every((name) => STAYS_IN_PLACE.test(name))) return false;
   }
+  const ofRoot = stylesOf(root, rules);
   if (root.hasAttribute('transform') || ofRoot.some(moves)) return false;
 
   const elements = [root, ...Array.from(root.querySelectorAll('*'))];
@@ -287,7 +300,7 @@ function matching(parent: Document | DocumentFragment, selector: string): Elemen
  */
 function hasSameStyles(copy: DocumentFragment, originals: Element[], rules: CSSRule[]): boolean {
   const copies = Array.from(copy.querySelectorAll(`[${ORIGINAL}]`));
-  if (copies.length * rules.length > MAX_MATCHES) return false;
+  if (copies.length * countSelectors(rules) > MAX_MATCHES) return false;
   const originalOf = new Map(copies.map((element) => [element, originals[Number(element.getAttribute(ORIGINAL))]]));
   return rules.every((rule) => {
     if (!('selectorText' in rule)) return true;
@@ -308,18 +321,38 @@ const OWN_LENGTH = /^\+?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?(px|pt|pc|cm|mm|in|q|em|e
  * find those, so draw the part itself there. Gives false when there is no end to it, or when its place
  * is not sure.
  */
-function drawPartsWithLinks(svg: SVGElement): boolean {
+function drawPartsWithLinks(svg: SVGElement, originals: Element[], rules: CSSRule[]): boolean {
   // Those of the file: what is drawn below has the same ids, which its styles can name
   const parts = new Map(Array.from(svg.querySelectorAll('[id]')).reverse().map((part) => [part.id, part]));
   const find = (use: Element) => parts.get(use.getAttribute('href')?.trim().slice(1) ?? '');
-  for (let count = 0; count < 200; count++) {
-    const use = Array.from(svg.querySelectorAll('use')).find((element) => {
-      const part = find(element);
-      return part && (part.matches('a') || part.querySelector('a'));
-    });
-    if (!use) return true;
+  const usesIn = (element: Element) => Array.from(element.querySelectorAll('use'));
+
+  // All that holds a link, also through a part that it uses
+  const withLink = new Set<Element>();
+  const usesOf = new Map<Element, Element[]>();
+  for (const use of usesIn(svg)) {
+    const part = find(use);
+    if (part) usesOf.set(part, [...(usesOf.get(part) ?? []), use]);
+  }
+  const found: Element[] = Array.from(svg.querySelectorAll('a'));
+  while (found.length > 0) {
+    for (let element: Element | null = found.pop()!; element && !withLink.has(element); element = element.parentElement) {
+      withLink.add(element);
+      found.push(...usesOf.get(element) ?? []);
+    }
+  }
+  const hasLink = (use: Element) => withLink.has(find(use)!);
+
+  // With the parts that it is in, to see one that holds itself
+  const todo: { use: Element; inside: Element[] }[] = usesIn(svg).filter(hasLink).map((use) => ({ use, inside: [] }));
+  for (let count = 0; todo.length > 0; count++) {
+    const { use, inside } = todo.pop()!;
+    if (count === 200) return false;
+    const original = originals[Number(use.getAttribute(ORIGINAL))];
+    if (stylesOf(original, rules).some((style) => Array.from(style).some((name) => /^(x|y|width|height)$/.test(name)))) return false;
 
     const part = find(use)!;
+    if (inside.includes(part) || part.contains(use)) return false;
     const place = svg.ownerDocument.createElementNS(SVG, 'g');
     for (const { name, value } of Array.from(use.attributes)) {
       if (!['href', 'x', 'y', 'width', 'height'].includes(name)) place.setAttribute(name, value);
@@ -344,8 +377,10 @@ function drawPartsWithLinks(svg: SVGElement): boolean {
     moved.append(drawn);
     use.replaceWith(place);
     if (svg.getElementsByTagName('*').length > MAX_ELEMENTS) return false;
+    const uses = [...(drawn.localName === 'use' ? [drawn] : []), ...usesIn(drawn)].filter(hasLink);
+    todo.push(...uses.map((next) => ({ use: next, inside: [...inside, part] })));
   }
-  return false;
+  return true;
 }
 
 const ROOT_STYLE = [
@@ -373,6 +408,7 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   const known = document.implementation.createDocument(SVG, 'svg');
   const styles = Array.from(drawing.getElementsByTagNameNS(SVG, 'style'));
   const rules = styles.map((style) => readStyles(style.textContent ?? '')).flatMap((sheet) => (sheet ? allRules(sheet) : []));
+  if (drawing.getElementsByTagName('*').length * countSelectors(rules) > MAX_MATCHES) return null;
   if (!isInPlace(root, rules)) return null;
 
   const fonts = findFonts(styles);
@@ -392,7 +428,7 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   const copy = clean.querySelector('svg');
   if (!copy || !copy.querySelector('a')) return null;
 
-  if (!drawPartsWithLinks(copy)) return null;
+  if (!drawPartsWithLinks(copy, originals, rules)) return null;
   copy.setAttribute(ROOT, '');
   if (!hasSameStyles(clean, originals, rules)) return null;
   for (const element of Array.from(clean.querySelectorAll(`[${ORIGINAL}]`))) element.removeAttribute(ORIGINAL);

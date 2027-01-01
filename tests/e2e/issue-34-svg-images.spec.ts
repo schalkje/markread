@@ -704,6 +704,7 @@ test('AC1: links work in a diagram that Mermaid drew', async () => {
   write(path.join(docs, 'images', 'mermaid.svg'), text);
   await page.reload();
   await openFolder('# Readme\n\n![drawn](images/mermaid.svg)\n');
+  await settle(); // The page is drawn twice after it is loaded again
   const box = await image('drawn').evaluate((img: HTMLImageElement) => ({ width: img.naturalWidth, height: img.naturalHeight }));
   await moveTo(image('drawn'), { x: box.width * 0.2, y: box.height / 2 });
   await expect(preview()).toContainText('a.md');
@@ -724,6 +725,7 @@ test('AC1: an image has no links when their place is not sure', async () => {
     'style for a use': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>g > use { transform: scale(2) }</style><defs><g id="p">${link}</g></defs><g><use href="#p"/></g></svg>`,
     'another size': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>@media (max-width: 700px) { a { display: none } }</style>${link}</svg>`,
     'another font size': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" style="font-size: 3vw">${link}</svg>`,
+    'place by a style': `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>.u { x: 300px }</style><defs><g id="p">${link}</g></defs><use href="#p" class="u"/></svg>`,
     'left out': '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>@media screen { [onclick] { display: none } }</style><a onclick="x()" href="a.md"><rect width="600" height="200"/></a></svg>',
     'rem by a style': '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>:root { font-size: 20px }</style><a href="a.md"><rect x="5rem" y="2rem" width="10rem" height="4rem"/></a></svg>',
     rem: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" style="font-size: 20px"><a href="a.md"><rect x="5rem" y="2rem" width="10rem" height="4rem"/></a></svg>',
@@ -1034,6 +1036,18 @@ test('AC7: an SVG runs nothing, loads nothing and changes nothing around it', as
   expect(await requests()).toEqual([]);
   expect(await page.title()).toBe(title);
   expect(await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+});
+
+test('AC7: an SVG with very many styles does not hold up the window', async () => {
+  write(path.join(docs, 'images', 'many.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>${'g b{}'.repeat(100000)}</style><a href="a.md"><rect width="600" height="200"/></a>${'<g/>'.repeat(9000)}</svg>`);
+  await openFolder('# Readme\n\n![many](images/many.svg)\n');
+  await expect.poll(() => image('many').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(600);
+  const start = Date.now();
+  await moveTo(image('many'), { x: 300, y: 100 });
+  await expect(button('open-tab')).toBeVisible();
+  await settle();
+  await expect(page.locator('.svg-links')).toHaveCount(0);
+  expect(Date.now() - start).toBeLessThan(8000);
 });
 
 test('AC8: a missing image and a small one have no buttons, and a small SVG still has its links', async () => {
