@@ -233,9 +233,10 @@ const OWN_LENGTH = /^\+?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px|pt|pc|cm|mm|in|q|em|ex|
  */
 function drawPartsWithLinks(svg: SVGElement): boolean {
   const styles = Array.from(svg.querySelectorAll('style')).map((style) => style.textContent ?? '');
+  // Those of the file: what is drawn below has the same ids, which its styles can name
+  const parts = new Map(Array.from(svg.querySelectorAll('[id]')).reverse().map((part) => [part.id, part]));
+  const find = (use: Element) => parts.get(use.getAttribute('href')?.trim().slice(1) ?? '');
   for (let count = 0; count < 200; count++) {
-    const parts = new Map(Array.from(svg.querySelectorAll('[id]')).reverse().map((part) => [part.id, part]));
-    const find = (use: Element) => parts.get(use.getAttribute('href')?.trim().slice(1) ?? '');
     const use = Array.from(svg.querySelectorAll('use')).find((element) => {
       const part = find(element);
       return part && (part.matches('a') || part.querySelector('a'));
@@ -245,7 +246,7 @@ function drawPartsWithLinks(svg: SVGElement): boolean {
     const part = find(use)!;
     const place = svg.ownerDocument.createElementNS(SVG, 'g');
     for (const { name, value } of Array.from(use.attributes)) {
-      if (!['id', 'href', 'x', 'y', 'width', 'height'].includes(name)) place.setAttribute(name, value);
+      if (!['href', 'x', 'y', 'width', 'height'].includes(name)) place.setAttribute(name, value);
     }
     const offset = ['x', 'y'].map((name) => use.getAttribute(name)?.trim() || '0');
     if (!offset.every((value) => NUMBER.test(value)) || styles.some((style) => /(^|[^-\w.#])use\b/i.test(style))) return false;
@@ -264,7 +265,6 @@ function drawPartsWithLinks(svg: SVGElement): boolean {
       }
       drawn.append(...Array.from(part.cloneNode(true).childNodes));
     }
-    drawn.removeAttribute('id');
     moved.append(drawn);
     use.replaceWith(place);
     if (svg.getElementsByTagName('*').length > MAX_ELEMENTS) return false;

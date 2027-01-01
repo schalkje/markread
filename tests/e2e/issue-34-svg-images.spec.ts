@@ -678,6 +678,13 @@ test('AC1: a link inside a part that is moved and turned can be clicked', async 
   await expect(preview()).toContainText('a.md');
 });
 
+test('AC1: a link inside a part that is moved by a style for its id can be clicked', async () => {
+  write(path.join(docs, 'images', 'styled.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><style>#part { transform: translate(300px, 0) } #place { transform: translate(0, 60px) }</style><defs><g id="part"><a href="a.md"><rect width="100" height="80"/></a></g></defs><use id="place" href="#part"/></svg>');
+  await openFolder('# Readme\n\n![styled](images/styled.svg)\n');
+  await moveTo(image('styled'), { x: 350, y: 120 });
+  await expect(preview()).toContainText('a.md');
+});
+
 test('AC1: an image whose picture is not simply as large as the image has no links', async () => {
   const link = '<a href="a.md"><rect x="100" y="20" width="100" height="100"/></a>';
   write(path.join(docs, 'images', 'fit.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">${link}</svg>`);
@@ -869,6 +876,19 @@ test('AC5: the folder of a document can be opened from the tab of its image', as
   await page.getByRole('button', { name: /Open Folder for This/ }).click();
   await expect(page.locator('.sidebar').getByText('docs', { exact: true })).toBeVisible();
   await expect(page.getByText('Direct File Mode')).toHaveCount(0);
+});
+
+test('AC5: an image from a document whose folder is closed opens on its own', async () => {
+  await openFolder();
+  await page.locator('.folder-switcher__button').click();
+  await page.locator('.folder-switcher__close').click();
+  await settle();
+  await tabs().first().click();
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('open-tab').click();
+  await expect(tabImage()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open Folder for This/ })).toBeVisible();
 });
 
 test('AC5: a drawing keeps its zoom while another one is shown', async () => {

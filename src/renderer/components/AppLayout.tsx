@@ -1515,7 +1515,9 @@ const AppLayout: React.FC = () => {
       // From the tab of a diagram or an image, the document is that of the tab
       const from = diagramOf(source?.filePath);
       // The tab belongs to the folder of its document, as a tab with a document does
-      const tabFolderId: string | null = folderId ?? (from ? from.folderId : source?.folderId) ?? null;
+      const ownFolderId: string | null = folderId ?? (from ? from.folderId : source?.folderId) ?? null;
+      // That folder can have been closed while the document stayed open
+      const tabFolderId = useFoldersStore.getState().folders.some((folder) => folder.id === ownFolderId) ? ownFolderId : null;
 
       const { addTab, canAddTab, setActiveTab } = useTabsStore.getState();
       if (imageSrc) {
