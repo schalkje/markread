@@ -187,4 +187,23 @@ test('AC8: the whole menu is in the window', async () => {
   await page.keyboard.press('Escape');
   await tab('page one').dispatchEvent('contextmenu', { button: 2, clientX: 610, clientY: 330 });
   await inWindow(page.getByTestId('tab-context-menu'));
+  await page.keyboard.press('Escape');
+
+  // Lower than the menu, as with a large zoom of the application: the last entry can be scrolled to
+  await page.setViewportSize({ width: 620, height: 200 });
+  await tab('page one').dispatchEvent('contextmenu', { button: 2, clientX: 300, clientY: 50 });
+  await inWindow(page.getByTestId('tab-context-menu'));
+  await entry(SHOW).click();
+  await expect.poll(shown).toEqual([page1]);
+});
+
+test('AC7: a long path stays in the message', async () => {
+  const long = write(path.join(docs, `${'longname'.repeat(14)}.md`), '# Long\n');
+  await openInNewTab(long);
+  await choose(page.locator('.tab-bar__tabs .tab').last(), ABSOLUTE);
+  const close = page.locator('.toast__close');
+  await expect(close).toBeVisible();
+  const [box, toast] = [(await close.boundingBox())!, (await page.locator('.toast').boundingBox())!];
+  expect(box.x + box.width).toBeLessThanOrEqual(toast.x + toast.width);
+  expect(toast.x + toast.width).toBeLessThanOrEqual(1280);
 });

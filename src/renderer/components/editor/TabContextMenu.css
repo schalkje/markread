@@ -5,6 +5,9 @@
 
 .tab-context-menu {
   position: fixed;
+  box-sizing: border-box;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   z-index: 10000;
   background: var(--color-background);
   border: 1px solid var(--color-border);
