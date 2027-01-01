@@ -222,11 +222,17 @@ function copyKnown(from: Element, target: Document, fonts: OwnFonts): SVGElement
   return copy;
 }
 
+const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px)?$/i;
+/** A length that does not depend on what is around it */
+const OWN_LENGTH = /^\+?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(px|pt|pc|cm|mm|in|q|em|ex|rem|ch)?$/i;
+
 /**
  * A part of the file that is used elsewhere (`<use>`) can have links of its own. The mouse does not
- * find those, so draw the part itself there. Gives false when there is no end to it.
+ * find those, so draw the part itself there. Gives false when there is no end to it, or when its place
+ * is not sure.
  */
 function drawPartsWithLinks(svg: SVGElement): boolean {
+  const styles = Array.from(svg.querySelectorAll('style')).map((style) => style.textContent ?? '');
   for (let count = 0; count < 200; count++) {
     const parts = new Map(Array.from(svg.querySelectorAll('[id]')).reverse().map((part) => [part.id, part]));
     const find = (use: Element) => parts.get(use.getAttribute('href')?.trim().slice(1) ?? '');
@@ -241,8 +247,12 @@ function drawPartsWithLinks(svg: SVGElement): boolean {
     for (const { name, value } of Array.from(use.attributes)) {
       if (!['id', 'href', 'x', 'y', 'width', 'height'].includes(name)) place.setAttribute(name, value);
     }
-    const [x, y] = ['x', 'y'].map((name) => parseFloat(use.getAttribute(name) ?? '') || 0);
-    place.setAttribute('transform', `${use.getAttribute('transform') ?? ''} translate(${x} ${y})`);
+    const offset = ['x', 'y'].map((name) => use.getAttribute(name)?.trim() || '0');
+    if (!offset.every((value) => NUMBER.test(value)) || styles.some((style) => /(^|[^-\w.#])use\b/i.test(style))) return false;
+    // Inside the other, which can have a transform in its style
+    const moved = svg.ownerDocument.createElementNS(SVG, 'g');
+    moved.setAttribute('transform', `translate(${offset.map(parseFloat).join(' ')})`);
+    place.append(moved);
 
     let drawn = part.cloneNode(true) as Element;
     if (part.matches('symbol, svg')) {
@@ -255,7 +265,7 @@ function drawPartsWithLinks(svg: SVGElement): boolean {
       drawn.append(...Array.from(part.cloneNode(true).childNodes));
     }
     drawn.removeAttribute('id');
-    place.append(drawn);
+    moved.append(drawn);
     use.replaceWith(place);
     if (svg.getElementsByTagName('*').length > MAX_ELEMENTS) return false;
   }
@@ -280,6 +290,10 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (drawing.getElementsByTagName('*').length > MAX_ELEMENTS) return null;
   // No links are better than links in the wrong place
   if (Array.from(drawing.getElementsByTagNameNS(SVG, '*')).some((element) => element !== root && dependsOnSize(element))) return null;
+
+  // Without a size and coordinates of its own, a browser does not scale it with the image
+  const hasOwnSize = ['width', 'height'].every((name) => OWN_LENGTH.test(root.getAttribute(name)?.trim() ?? ''));
+  if (!root.getAttribute('viewBox') && !hasOwnSize) return null;
 
   const known = document.implementation.createDocument(SVG, 'svg');
   const fonts = findFonts(Array.from(drawing.getElementsByTagNameNS(SVG, 'style')));
@@ -314,7 +328,8 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
 }
 
 /**
- * Put the copy in `container`, which has the size of the image, and follow its links. `image` is what
+ * Put the copy in `container`, which has the size of the image or of the part that is in sight (then
+ * `--picture-...` says where the whole is), and follow its links. `image` is what
  * lies under it: that gets the mouse where the SVG has no link. Gives the function that stops it.
  */
 export function addLinkCopy(
@@ -334,7 +349,9 @@ export function addLinkCopy(
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
   // An image does not take the font of the page
-  style.textContent = ':host { all: initial; position: absolute; inset: 0; cursor: inherit; }';
+  style.textContent = ':host { all: initial; position: absolute; cursor: inherit; '
+    + 'left: var(--picture-left, 0); top: var(--picture-top, 0); '
+    + 'width: var(--picture-width, 100%); height: var(--picture-height, 100%); }';
   shadow.append(style, copy);
   const fonts = fontsOfCopy.get(copy) ?? [];
   for (const face of fonts) document.fonts.add(face);

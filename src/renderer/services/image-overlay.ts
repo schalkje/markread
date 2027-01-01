@@ -38,6 +38,34 @@ function boxOf(image: HTMLImageElement): Box {
   };
 }
 
+/** The boxes around an image that can hide a part of it, such as one that scrolls */
+function boxesAround(image: HTMLElement, container: HTMLElement): HTMLElement[] {
+  const boxes: HTMLElement[] = [];
+  for (let element = image.parentElement; element && element !== container; element = element.parentElement) {
+    const { display, overflowX, overflowY } = getComputedStyle(element);
+    if (!/^(inline|contents)$/.test(display) && (overflowX !== 'visible' || overflowY !== 'visible')) boxes.push(element);
+  }
+  return boxes;
+}
+
+/** The part of the picture that the boxes around it show */
+function visiblePart(box: Box, boxes: HTMLElement[]): Box {
+  let { left, top } = box;
+  let right = left + box.width;
+  let bottom = top + box.height;
+  for (const element of boxes) {
+    const outer = element.getBoundingClientRect();
+    const scale = element.offsetWidth ? outer.width / element.offsetWidth : 1;
+    const innerLeft = outer.left + element.clientLeft * scale;
+    const innerTop = outer.top + element.clientTop * scale;
+    left = Math.max(left, innerLeft);
+    top = Math.max(top, innerTop);
+    right = Math.min(right, innerLeft + element.clientWidth * scale);
+    bottom = Math.min(bottom, innerTop + element.clientHeight * scale);
+  }
+  return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
 // Read when an image loads, so that the links fit what it shows, also when the file changes after that
 const copies = new WeakMap<HTMLImageElement, { src: string; text: Promise<string | null>; copy?: Promise<SVGSVGElement | null> }>();
 const read = (image: HTMLImageElement) => {
@@ -113,12 +141,17 @@ export function listenForImages(
     let frame = 0;
     let hasLinks = false;
     let placed = '';
+    const boxes = boxesAround(image, container);
     const place = () => {
-      const box = boxOf(image);
+      const picture = boxOf(image);
+      const box = visiblePart(picture, boxes);
       const area = container.getBoundingClientRect();
       const css = `left: ${box.left - area.left - container.clientLeft + container.scrollLeft}px; `
         + `top: ${box.top - area.top - container.clientTop + container.scrollTop}px; `
-        + `width: ${box.width}px; height: ${box.height}px;`;
+        + `width: ${box.width}px; height: ${box.height}px; `
+        // Where the whole picture is, for its links
+        + `--picture-left: ${picture.left - box.left}px; --picture-top: ${picture.top - box.top}px; `
+        + `--picture-width: ${picture.width}px; --picture-height: ${picture.height}px;`;
       if (css !== placed) overlay.style.cssText = placed = css;
       overlay.classList.toggle('image-overlay--narrow', box.width < 220);
       // Not over the links of an SVG when there is room beside it, and always in sight
@@ -136,6 +169,21 @@ export function listenForImages(
       else frame = requestAnimationFrame(place);
     };
 
+    // The links are not inside the box that scrolls
+    overlay.addEventListener('wheel', (e) => {
+      if (e.ctrlKey) return;
+      const size = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+      const [x, y] = e.shiftKey && !e.deltaX ? [e.deltaY * size, 0] : [e.deltaX * size, e.deltaY * size];
+      for (const element of boxes) {
+        const before = [element.scrollLeft, element.scrollTop];
+        element.scrollBy({ left: x, top: y, behavior: 'instant' });
+        if (element.scrollLeft !== before[0] || element.scrollTop !== before[1]) {
+          e.preventDefault();
+          return;
+        }
+      }
+    }, { passive: false });
+
     let removeLinks: (() => void) | undefined;
     const entry = {
       image,
@@ -151,7 +199,9 @@ export function listenForImages(
     place();
 
     const src = image.currentSrc || image.src;
-    getCopy(image, src).then((copy) => {
+    // With another fit, the picture does not fill its element
+    const isFilled = getComputedStyle(image).objectFit === 'fill';
+    (isFilled ? getCopy(image, src) : Promise.resolve(null)).then((copy) => {
       if (copy && current === entry) {
         removeLinks = addLinkCopy(
           overlay, copy, { ...source, linkBase: pathOfMdFileUrl(src) ?? undefined }, onHover, image
@@ -168,11 +218,15 @@ export function listenForImages(
     if (current && (image === current.image || current.overlay.contains(target))) {
       clearTimeout(hideTimer);
       hideTimer = undefined;
-    } else if (image && image.complete && image.naturalWidth > 0 && !image.dataset.missing) {
+    } else if (e.buttons === 0 && image && image.complete && image.naturalWidth > 0 && !image.dataset.missing) {
       show(image);
     } else {
       hideSoon();
     }
+  };
+  // Text that is being selected must not run on into the buttons and links
+  const handleMouseDown = (e: MouseEvent) => {
+    if (current && e.target !== current.image && !current.overlay.contains(e.target as Element)) hide();
   };
   const hideSoon = () => {
     if (current && hideTimer === undefined) hideTimer = setTimeout(hide, HIDE_DELAY);
@@ -193,11 +247,13 @@ export function listenForImages(
   }
   window.addEventListener('image:refresh', refresh);
   container.addEventListener('mousemove', handleMouseMove);
+  container.addEventListener('mousedown', handleMouseDown);
   container.addEventListener('mouseleave', hideSoon);
   return () => {
     container.removeEventListener('load', handleLoad, true);
     window.removeEventListener('image:refresh', refresh);
     container.removeEventListener('mousemove', handleMouseMove);
+    container.removeEventListener('mousedown', handleMouseDown);
     container.removeEventListener('mouseleave', hideSoon);
     hide();
   };

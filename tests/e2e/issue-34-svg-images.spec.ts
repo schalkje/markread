@@ -671,6 +671,74 @@ test('AC1: a link inside a part that is used elsewhere in the SVG can be clicked
   await expect(preview()).toHaveCount(0);
 });
 
+test('AC1: a link inside a part that is moved and turned can be clicked', async () => {
+  write(path.join(docs, 'images', 'turned.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><defs><g id="b"><a href="a.md"><rect width="100" height="80"/></a></g></defs><use href="#b" x="200" y="50" style="transform: rotate(10deg)"/></svg>');
+  await openFolder('# Readme\n\n![turned](images/turned.svg)\n');
+  await moveTo(image('turned'), { x: 230, y: 132 });
+  await expect(preview()).toContainText('a.md');
+});
+
+test('AC1: an image whose picture is not simply as large as the image has no links', async () => {
+  const link = '<a href="a.md"><rect x="100" y="20" width="100" height="100"/></a>';
+  write(path.join(docs, 'images', 'fit.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">${link}</svg>`);
+  write(path.join(docs, 'images', 'no-size.svg'), `<svg xmlns="http://www.w3.org/2000/svg">${link}</svg>`);
+  await openFolder('# Readme\n\n<img alt="fit" src="images/fit.svg" style="width: 300px; height: 300px; object-fit: cover">\n\n<img alt="no size" src="images/no-size.svg" width="600">\n\n![plain](images/fit.svg)\n');
+  for (const alt of ['fit', 'no size']) {
+    await moveTo(image(alt), { x: 150, y: 70 });
+    await settle();
+    await expect(page.locator('.image-overlay')).toBeAttached();
+    await expect(page.locator('.svg-links'), alt).toHaveCount(0);
+  }
+  await moveTo(image('plain'), { x: 150, y: 70 });
+  await expect(preview()).toContainText('a.md');
+});
+
+test('AC1: an SVG in a box that scrolls stays inside it', async () => {
+  write(path.join(docs, 'images', 'tall.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="900"><a href="top.md"><rect width="400" height="100"/></a><a href="low.md"><rect y="300" width="400" height="600"/></a></svg>');
+  await openFolder('# Readme\n\n<div class="box" style="overflow: auto; height: 200px"><img alt="tall" src="images/tall.svg"></div>\n\n[below](below.md)\n');
+  const box = (await viewer().locator('.box').boundingBox())!;
+  await page.mouse.move(box.x + 50, box.y + 50);
+  await settle();
+  await page.mouse.move(box.x + 53, box.y + 50);
+  await expect(preview()).toContainText('top.md');
+
+  // Straight on to the text below, where the hidden part of the picture would be
+  const below = (await viewer().getByText('below', { exact: true }).boundingBox())!;
+  await page.mouse.move(below.x + 5, below.y + 5);
+  await expect(preview()).toContainText('below.md');
+
+  await page.mouse.move(box.x + 50, box.y + 50);
+  await settle();
+  await page.mouse.wheel(0, 300);
+  // Playwright reports the wheel in the pixels of the screen, which can be twice as many
+  await expect.poll(() => viewer().locator('.box').evaluate((element) => element.scrollTop)).toBeGreaterThanOrEqual(300);
+  await page.mouse.move(box.x + 53, box.y + 50);
+  await expect(preview()).toContainText('low.md');
+});
+
+test('AC1, AC3: selecting text across an image selects only that text', async () => {
+  await openFolder('# Readme\n\nThe beginning\n\n![A drawing](images/drawing.svg)\n\nThe end\n');
+  await expect.poll(() => image('A drawing').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(600);
+  const from = (await viewer().getByText('The beginning').boundingBox())!;
+  const to = (await image('A drawing').boundingBox())!;
+  const selected = () => page.evaluate(() => getSelection()!.toString());
+  // The second time the buttons are there when it starts
+  for (const before of [from, to]) {
+    await page.mouse.move(before.x + 40, before.y + 10);
+    await settle();
+    await page.mouse.move(from.x + 2, from.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 100, to.y + 60, { steps: 5 });
+    await settle();
+    await page.mouse.move(to.x + 110, to.y + 90, { steps: 5 });
+    const text = await selected();
+    await page.mouse.up();
+    expect(text).toContain('The beginning');
+    expect(text).not.toMatch(/The end|PNG/);
+    await page.mouse.click(from.x + 2, from.y + 8);
+  }
+});
+
 test('AC1: the address in an SVG in UTF-16 is read as it is', async () => {
   const text = '<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><a href="r\u00e9sum\u00e9.md"><rect width="400" height="100"/></a></svg>';
   write(path.join(docs, 'images', 'wide.svg'), Buffer.from(`\ufeff${text}`, 'utf16le'));

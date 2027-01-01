@@ -92,6 +92,7 @@
   position: absolute;
   z-index: 5;
   pointer-events: none;
+  user-select: none;
 }
 
 .image-overlay .diagram-actions--visible {

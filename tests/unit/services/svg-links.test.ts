@@ -32,6 +32,9 @@ describe('createLinkCopy', () => {
     }
     expect(copyOf(`<style>@font-face { font-family: f; src: url(data:font/woff2;base64,AA5Vh+3vb/) }</style>${LINK}`)).not.toBeNull();
     expect(copyOf(`<g id="5vh" class="a 5vw"/>${LINK}`)).not.toBeNull();
+    expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="10" y="5px"/>`)).not.toBeNull();
+    expect(copyOf(`<defs><g id="p">${LINK}</g></defs><use href="#p" x="50%"/>`)).toBeNull();
+    expect(copyOf(`<style>g > use { transform: scale(2) }</style><defs><g id="p">${LINK}</g></defs><use href="#p"/>`)).toBeNull();
     expect(copyOf(`<rect width="50vw"/>${LINK}`)).toBeNull();
     expect(copyOf(`<text style="font-size: 5vw">T</text>${LINK}`)).toBeNull();
     expect(copyOf(`<style>@media screen { a { width: 5px } }</style>${LINK}`)).not.toBeNull();
@@ -39,7 +42,10 @@ describe('createLinkCopy', () => {
   });
 
   it('has the coordinates of the image', () => {
-    expect(createLinkCopy(svg(LINK, 'width="300"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
+    expect(createLinkCopy(svg(LINK, 'width="300" height="150"'), size)?.getAttribute('viewBox')).toBe('0 0 300 150');
+    // A browser does not scale these with the image
+    expect(createLinkCopy(svg(LINK, 'width="300"'), size)).toBeNull();
+    expect(createLinkCopy(svg(LINK, 'width="100%" height="100%"'), size)).toBeNull();
     const copy = createLinkCopy(svg(LINK, 'viewBox="1 2 3 4" width="9" style="position: fixed" class="x"'), size)!;
     expect(copy.getAttribute('viewBox')).toBe('1 2 3 4');
     expect(copy.style.position).toBe('absolute');
@@ -84,7 +90,7 @@ describe('createLinkCopy', () => {
   });
 
   it('knows links and shapes by what they are, whatever their prefix', () => {
-    const copy = createLinkCopy('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink">'
+    const copy = createLinkCopy('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink" viewBox="0 0 9 9">'
       + '<s:a l:href="a.md"><s:rect width="5"/></s:a><a href="no.md"/></s:svg>', size)!;
     expect([...copy.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['a.md']);
     expect(copy.querySelector('a > rect')).not.toBeNull();
