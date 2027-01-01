@@ -2,25 +2,36 @@
  * Links in the file system that lead to another computer. Windows needs extra rights to make
  * one, so here `readlink` gives them for paths that do not exist.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
 const links = vi.hoisted(() => new Map<string, string>());
 const asked = vi.hoisted(() => [] as string[]);
+/** Links for which Node gives the error of an ordinary folder, and folders that cannot be listed */
+const unreadable = vi.hoisted(() => new Set<string>());
+const closed = vi.hoisted(() => new Set<string>());
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs/promises')>();
   const readlink = async (file: string) => {
     asked.push(file);
+    if (unreadable.has(file)) throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
     return links.get(file) ?? actual.readlink(file);
   };
-  return { ...actual, default: { ...actual, readlink }, readlink };
+  const readdir = async (folder: string, options: { withFileTypes: true }) => {
+    if (closed.has(folder)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    return (await actual.readdir(folder, options)).map((entry) => (unreadable.has(path.join(folder, entry.name))
+      ? { name: entry.name, isSymbolicLink: () => true } : entry));
+  };
+  return { ...actual, default: { ...actual, readlink, readdir }, readlink, readdir };
 });
 
 let access: typeof import('../../../src/main/services/network-access');
 beforeEach(async () => {
   links.clear();
+  unreadable.clear();
+  closed.clear();
   asked.length = 0;
   vi.resetModules();
   access = await import('../../../src/main/services/network-access');
@@ -101,5 +112,52 @@ describe.runIf(process.platform === 'win32')('mayOpen', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe.runIf(process.platform === 'win32')('mayOpen with a link that Node cannot read', () => {
+  let root: string;
+  let odd: string;
+  beforeEach(() => {
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'markread-odd-')));
+    odd = path.join(root, 'docs', 'Odd');
+    fs.mkdirSync(odd, { recursive: true });
+    fs.mkdirSync(path.join(root, 'docs', 'plain'));
+    for (const folder of ['Odd', 'plain']) fs.writeFileSync(path.join(root, 'docs', folder, 'a.png'), '');
+    unreadable.add(odd);
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('refuses it, also in other letters, and not the folder beside it', async () => {
+    expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(false);
+    expect(asked).not.toContain(path.join(odd, 'a.png'));
+    unreadable.add(path.join(root, 'docs', 'oDD'));
+    expect(await access.mayOpen(path.join(root, 'docs', 'oDD', 'a.png'))).toBe(false);
+    expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(true);
+  });
+
+  it('refuses a name that is not in the listing when there is such a link', async () => {
+    unreadable.add(path.join(root, 'docs', 'ODD~1'));
+    expect(await access.mayOpen(path.join(root, 'docs', 'ODD~1', 'a.png'))).toBe(false);
+    unreadable.delete(odd);
+    expect(await access.mayOpen(path.join(root, 'docs', 'ODD~1', 'a.png'))).toBe(true);
+  });
+
+  it('opens what is behind it after the reader did, and nothing behind another one', async () => {
+    await access.rememberOpened(path.join(odd, 'a.md'));
+    expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(true);
+    unreadable.add(path.join(root, 'docs', 'plain'));
+    expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(false);
+  });
+
+  it('refuses a folder that cannot be listed, unless the reader opened something below it', async () => {
+    closed.add(path.join(root, 'docs'));
+    expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(false);
+    await access.rememberOpened(path.join(root, 'docs', 'plain', 'a.md'));
+    expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(true);
+  });
+
+  it('says nothing is wrong with a file that does not exist', async () => {
+    expect(await access.mayOpen(path.join(root, 'docs', 'no', 'a.png'))).toBe(true);
   });
 });

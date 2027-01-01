@@ -6,11 +6,15 @@
  * are read.
  */
 
-import { readlink } from 'fs/promises';
+import { readdir, readlink } from 'fs/promises';
+import type { Dirent } from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
 const openedHosts = new Set<string>();
+
+/** What the reader opened, with every folder above it, in lower case */
+const openedPaths = new Set<string>();
 
 /**
  * The computer a complete path is on, or null for this one. `\\?\` and `\\.\` name devices: of
@@ -47,6 +51,40 @@ function resolveTarget(folder: string, target: string, names: string[]): string 
   return networkHostOf(onNetwork) ? onNetwork : REFUSED;
 }
 
+const listings = new Map<string, Promise<Dirent[]>>();
+
+/** The listing of a folder. Images that are asked for at the same moment share it. */
+function listFolder(folder: string): Promise<Dirent[]> {
+  let listing = listings.get(folder);
+  if (!listing) {
+    listing = readdir(folder, { withFileTypes: true }).finally(() => listings.delete(folder));
+    listings.set(folder, listing);
+  }
+  return listing;
+}
+
+/**
+ * Node reads only the usual links, and for another one it gives the same error as for a folder that
+ * is no link. The listing of the folder above shows them all. What the reader opened goes through
+ * such a link by choice, for example a disk that is mounted as a folder. A computer in the network
+ * follows the links on its own disks itself.
+ */
+async function isUnreadableLink(folder: string, name: string, error: NodeJS.ErrnoException): Promise<boolean> {
+  const filePath = path.join(folder, name);
+  if (process.platform !== 'win32' || error.code === 'ENOENT') return false;
+  if (openedPaths.has(filePath.toLowerCase()) || networkHostOf(filePath)) return false;
+
+  const entries = await listFolder(folder).catch(() => null);
+  if (!entries) return true;
+  const entry = entries.find((one) => one.name.toLowerCase() === name.toLowerCase());
+  if (entry) return entry.isSymbolicLink();
+  // A short name, such as `FOLDER~1`, can be that of any link there
+  for (const link of entries.filter((one) => one.isSymbolicLink())) {
+    if (await readlink(path.join(folder, link.name)).then(() => false, () => true)) return true;
+  }
+  return false;
+}
+
 /** The first link in the path, followed one step, or null without one. Does not touch where it goes. */
 async function followLink(filePath: string): Promise<string | null> {
   const { root } = path.parse(filePath);
@@ -55,8 +93,13 @@ async function followLink(filePath: string): Promise<string | null> {
   for (const [index, name] of names.entries()) {
     const folder = current;
     current = path.join(current, name);
-    const target = await readlink(current).catch(() => null);
-    if (target === null) continue;
+    let target: string;
+    try {
+      target = await readlink(current);
+    } catch (error) {
+      if (await isUnreadableLink(folder, name, error as NodeJS.ErrnoException)) return REFUSED;
+      continue;
+    }
     return resolveTarget(folder, target, names.slice(index + 1));
   }
   return null;
@@ -79,6 +122,7 @@ async function* pathsOf(filePath: string): AsyncGenerator<string> {
 export async function rememberOpened(filePath: string): Promise<void> {
   try {
     for await (const step of pathsOf(filePath)) {
+      for (let folder = step.toLowerCase(); !openedPaths.has(folder); folder = path.dirname(folder)) openedPaths.add(folder);
       const host = networkHostOf(step);
       if (host && host !== '?' && host !== '.') openedHosts.add(host);
     }
