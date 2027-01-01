@@ -66,11 +66,16 @@ function shared<T>(ask: (filePath: string) => Promise<T>): (filePath: string) =>
 
 const listFolder = shared((folder) => readdir(folder, { withFileTypes: true }));
 
+/** The longest path that `fsutil` can handle is one shorter */
+const MAX_PATH = 260;
+
 /**
  * What Windows has written at this path itself: the tag of a link or of another special file, null
  * when there is nothing special, or 'unknown'. `fsutil` does not go through a link.
  */
 const readTag = shared((filePath) => new Promise<number | null | 'unknown'>((resolve) => {
+  // For a longer path it says that there is nothing, and Node does open it
+  if (filePath.length >= MAX_PATH) return resolve('unknown');
   const program = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'fsutil.exe');
   execFile(program, ['reparsepoint', 'query', filePath], { timeout: 5000, windowsHide: true }, (error, output) => {
     const tag = /0x([0-9a-f]{8})/i.exec(output)?.[1];

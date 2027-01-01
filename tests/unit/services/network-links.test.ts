@@ -171,6 +171,18 @@ describe.runIf(process.platform === 'win32')('mayOpen with a link that Node cann
     expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(false);
   });
 
+  it('refuses a name that is not in the listing in a path that is too long to ask about', async () => {
+    const deep = path.join(root, 'docs', ...Array.from({ length: 6 }, () => 'a'.repeat(50)));
+    fs.mkdirSync(deep, { recursive: true });
+    const plain = path.join(deep, 'plain');
+    const short = path.join(deep, 'ODD~1');
+    fs.mkdirSync(plain);
+    unreadable.add(short);
+    tags.set(short, 'real');
+    expect(await access.mayOpen(path.join(short, 'a.png'))).toBe(false);
+    expect(await access.mayOpen(path.join(plain, 'a.png'))).toBe(true);
+  });
+
   it.runIf(fs.existsSync('C:\\PROGRA~1'))('opens a real short name, next to real links', async () => {
     tags.set('C:\\PROGRA~1', 'real');
     expect(await access.mayOpen('C:\\PROGRA~1\\a.png')).toBe(true);
