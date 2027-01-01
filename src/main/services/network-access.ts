@@ -6,8 +6,8 @@
  * are read.
  */
 
+import { execFile } from 'child_process';
 import { readdir, readlink } from 'fs/promises';
-import type { Dirent } from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -51,38 +51,58 @@ function resolveTarget(folder: string, target: string, names: string[]): string 
   return networkHostOf(onNetwork) ? onNetwork : REFUSED;
 }
 
-const listings = new Map<string, Promise<Dirent[]>>();
-
-/** The listing of a folder. Images that are asked for at the same moment share it. */
-function listFolder(folder: string): Promise<Dirent[]> {
-  let listing = listings.get(folder);
-  if (!listing) {
-    listing = readdir(folder, { withFileTypes: true }).finally(() => listings.delete(folder));
-    listings.set(folder, listing);
-  }
-  return listing;
+/** Calls for the same path at the same moment share one answer, as for all images of a page */
+function shared<T>(ask: (filePath: string) => Promise<T>): (filePath: string) => Promise<T> {
+  const asked = new Map<string, Promise<T>>();
+  return (filePath) => {
+    let answer = asked.get(filePath);
+    if (!answer) {
+      answer = ask(filePath).finally(() => asked.delete(filePath));
+      asked.set(filePath, answer);
+    }
+    return answer;
+  };
 }
 
+const listFolder = shared((folder) => readdir(folder, { withFileTypes: true }));
+
 /**
- * Node reads only the usual links, and for another one it gives the same error as for a folder that
- * is no link. The listing of the folder above shows them all. What the reader opened goes through
- * such a link by choice, for example a disk that is mounted as a folder. A computer in the network
- * follows the links on its own disks itself.
+ * What Windows has written at this path itself: the tag of a link or of another special file, null
+ * when there is nothing special, or 'unknown'. `fsutil` does not go through a link.
+ */
+const readTag = shared((filePath) => new Promise<number | null | 'unknown'>((resolve) => {
+  const program = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'fsutil.exe');
+  execFile(program, ['reparsepoint', 'query', filePath], { timeout: 5000, windowsHide: true }, (error, output) => {
+    const tag = /0x([0-9a-f]{8})/i.exec(output)?.[1];
+    if (!error) resolve(tag ? parseInt(tag, 16) : 'unknown');
+    else resolve(error.code === 1 && !error.killed ? null : 'unknown'); // A number when it did run
+  });
+}));
+
+/** The bit in a tag for a name that stands for another place. The folder of OneDrive does not have it. */
+const ELSEWHERE = 0x20000000;
+
+/**
+ * Node reads only the usual links, and for another one it gives the same error (EINVAL) as for a
+ * file or folder that is no link. What the reader opened goes through such a link by choice, for
+ * example a disk that is mounted as a folder. A computer in the network follows the links on its
+ * own disks itself.
  */
 async function isUnreadableLink(folder: string, name: string, error: NodeJS.ErrnoException): Promise<boolean> {
   const filePath = path.join(folder, name);
   if (process.platform !== 'win32' || error.code === 'ENOENT') return false;
   if (openedPaths.has(filePath.toLowerCase()) || networkHostOf(filePath)) return false;
 
-  const entries = await listFolder(folder).catch(() => null);
-  if (!entries) return true;
-  const entry = entries.find((one) => one.name.toLowerCase() === name.toLowerCase());
-  if (entry) return entry.isSymbolicLink();
-  // A short name, such as `FOLDER~1`, can be that of any link there
-  for (const link of entries.filter((one) => one.isSymbolicLink())) {
-    if (await readlink(path.join(folder, link.name)).then(() => false, () => true)) return true;
-  }
-  return false;
+  // The listing is quick and shows every link. A short name, such as `FOLDER~1`, is not in it. In
+  // some folders names that differ only in case are two things.
+  const entries = await listFolder(folder).catch(() => []);
+  const same = entries.filter((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  const isListed = same.length > 0;
+  if (isListed && !same.some((entry) => entry.isSymbolicLink())) return false;
+
+  const tag = await readTag(filePath);
+  if (tag === 'unknown') return true;
+  return tag === null ? isListed || error.code !== 'EINVAL' : (tag & ELSEWHERE) !== 0;
 }
 
 /** The first link in the path, followed one step, or null without one. Does not touch where it goes. */

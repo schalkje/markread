@@ -12,6 +12,18 @@ const asked = vi.hoisted(() => [] as string[]);
 /** Links for which Node gives the error of an ordinary folder, and folders that cannot be listed */
 const unreadable = vi.hoisted(() => new Set<string>());
 const closed = vi.hoisted(() => new Set<string>());
+/** What `fsutil` says: nothing special when a path is not here */
+const tags = vi.hoisted(() => new Map<string, string>());
+vi.mock('child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('child_process')>();
+  const execFile = (program: string, args: string[], options: object, done: (error: unknown, output: string) => void) => {
+    const tag = tags.get(args[2]);
+    if (tag === 'real') return actual.execFile(program, args, options, done as never);
+    if (tag === 'not started') return done({ code: 'ENOENT' }, '');
+    return tag?.startsWith('0x') ? done(null, `Reparse Tag Value : ${tag}`) : done({ code: 1 }, 'Error 1');
+  };
+  return { ...actual, default: { ...actual, execFile }, execFile };
+});
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs/promises')>();
   const readlink = async (file: string) => {
@@ -32,6 +44,7 @@ beforeEach(async () => {
   links.clear();
   unreadable.clear();
   closed.clear();
+  tags.clear();
   asked.length = 0;
   vi.resetModules();
   access = await import('../../../src/main/services/network-access');
@@ -125,6 +138,7 @@ describe.runIf(process.platform === 'win32')('mayOpen with a link that Node cann
     fs.mkdirSync(path.join(root, 'docs', 'plain'));
     for (const folder of ['Odd', 'plain']) fs.writeFileSync(path.join(root, 'docs', folder, 'a.png'), '');
     unreadable.add(odd);
+    tags.set(odd, '0xa0000003');
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -132,29 +146,50 @@ describe.runIf(process.platform === 'win32')('mayOpen with a link that Node cann
     expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(false);
     expect(asked).not.toContain(path.join(odd, 'a.png'));
     unreadable.add(path.join(root, 'docs', 'oDD'));
+    tags.set(path.join(root, 'docs', 'oDD'), '0xa0000003');
     expect(await access.mayOpen(path.join(root, 'docs', 'oDD', 'a.png'))).toBe(false);
     expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(true);
   });
 
-  it('refuses a name that is not in the listing when there is such a link', async () => {
-    unreadable.add(path.join(root, 'docs', 'ODD~1'));
-    expect(await access.mayOpen(path.join(root, 'docs', 'ODD~1', 'a.png'))).toBe(false);
-    unreadable.delete(odd);
-    expect(await access.mayOpen(path.join(root, 'docs', 'ODD~1', 'a.png'))).toBe(true);
+  it('opens what is special but on this place itself, such as the folder of OneDrive', async () => {
+    tags.set(odd, '0x9000701a');
+    expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(true);
+  });
+
+  it('asks Windows about a name that is not in the listing', async () => {
+    const short = path.join(root, 'docs', 'ODD~1');
+    unreadable.add(short);
+    expect(await access.mayOpen(path.join(short, 'a.png'))).toBe(true);
+    tags.set(short, '0xa0000003');
+    expect(await access.mayOpen(path.join(short, 'a.png'))).toBe(false);
+  });
+
+  it('refuses it when Windows gives no answer', async () => {
+    tags.set(odd, 'failed');
+    expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(false);
+    tags.set(odd, 'not started');
+    expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(false);
+  });
+
+  it.runIf(fs.existsSync('C:\\PROGRA~1'))('opens a real short name, next to real links', async () => {
+    tags.set('C:\\PROGRA~1', 'real');
+    expect(await access.mayOpen('C:\\PROGRA~1\\a.png')).toBe(true);
+    tags.set('\\\\.\\C:\\PROGRA~1', 'real');
+    expect(await access.mayOpen('\\\\.\\C:\\PROGRA~1\\a.png')).toBe(true);
   });
 
   it('opens what is behind it after the reader did, and nothing behind another one', async () => {
     await access.rememberOpened(path.join(odd, 'a.md'));
     expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(true);
     unreadable.add(path.join(root, 'docs', 'plain'));
+    tags.set(path.join(root, 'docs', 'plain'), '0xa0000003');
     expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(false);
   });
 
-  it('refuses a folder that cannot be listed, unless the reader opened something below it', async () => {
+  it('asks Windows when the folder above cannot be listed', async () => {
     closed.add(path.join(root, 'docs'));
-    expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(false);
-    await access.rememberOpened(path.join(root, 'docs', 'plain', 'a.md'));
     expect(await access.mayOpen(path.join(root, 'docs', 'plain', 'a.png'))).toBe(true);
+    expect(await access.mayOpen(path.join(odd, 'a.png'))).toBe(false);
   });
 
   it('says nothing is wrong with a file that does not exist', async () => {
