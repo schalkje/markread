@@ -38,6 +38,26 @@ function boxOf(image: HTMLImageElement): Box {
   };
 }
 
+// Read when an image loads, so that the links fit what it shows, also when the file changes after that
+const copies = new WeakMap<HTMLImageElement, { src: string; text: Promise<string | null>; copy?: Promise<SVGSVGElement | null> }>();
+const read = (image: HTMLImageElement) => {
+  const src = image.currentSrc || image.src;
+  const text = readSvgText(src);
+  text.catch(() => undefined); // Shown when the links are needed
+  const entry = { src, text };
+  copies.set(image, entry);
+  return entry;
+};
+const getCopy = (image: HTMLImageElement, src: string) => {
+  const known = copies.get(image);
+  const entry: NonNullable<typeof known> = known?.src === src ? known : read(image);
+  // Made at the first use: a page can have many images that nobody looks at
+  entry.copy ??= entry.text.then((text) => (text
+    ? createLinkCopy(text, { width: image.naturalWidth, height: image.naturalHeight })
+    : null));
+  return entry.copy;
+};
+
 /** Listen in a part of the page that scrolls. Gives the function that stops it. */
 export function listenForImages(
   container: HTMLElement,
@@ -45,16 +65,8 @@ export function listenForImages(
   onHover: (address: string | null) => void,
   onDone: (action: string, error?: string) => void
 ): () => void {
-  // Read once for an image, so that the links fit what it shows
-  const copies = new WeakMap<HTMLImageElement, { src: string; copy: Promise<SVGSVGElement | null> }>();
-  const getCopy = (image: HTMLImageElement, src: string) => {
-    const known = copies.get(image);
-    if (known?.src === src) return known.copy;
-    const copy = readSvgText(src).then((text) => (text
-      ? createLinkCopy(text, { width: image.naturalWidth, height: image.naturalHeight })
-      : null));
-    copies.set(image, { src, copy });
-    return copy;
+  const handleLoad = (e: Event) => {
+    if (e.target instanceof HTMLImageElement) read(e.target);
   };
 
   let current: { image: HTMLImageElement; overlay: HTMLElement; remove: () => void } | null = null;
@@ -171,10 +183,15 @@ export function listenForImages(
     hide();
   };
 
+  container.addEventListener('load', handleLoad, true); // This event does not bubble
+  for (const image of container.querySelectorAll('img')) {
+    if (image.complete && !copies.has(image)) read(image);
+  }
   window.addEventListener('image:refresh', refresh);
   container.addEventListener('mousemove', handleMouseMove);
   container.addEventListener('mouseleave', hideSoon);
   return () => {
+    container.removeEventListener('load', handleLoad, true);
     window.removeEventListener('image:refresh', refresh);
     container.removeEventListener('mousemove', handleMouseMove);
     container.removeEventListener('mouseleave', hideSoon);

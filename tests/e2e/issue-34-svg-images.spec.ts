@@ -515,6 +515,7 @@ const LINK_CASES: Record<string, string> = {
   'shapes used from the file': '<defs><rect id="r" width="100" height="80"/></defs><a href="a.md"><use href="#r" x="50" y="20"/></a><use href="#r" x="100" y="60"/>',
   'a class with an escape in its style': '<style>.\\31 a { display: none }</style><a href="a.md"><rect width="300" height="200"/></a><a class="1a" href="hidden.md"><rect width="300" height="200"/></a>',
   'a style for the element around it': '<style>:host { width: 1200px !important; right: auto !important } :h\\6fst { left: 99px !important }</style><a href="a.md"><rect width="300" height="100"/></a>',
+  'a picture without a size': `<a href="a.md"><image href="data:image/png;base64,${fs.readFileSync(PICTURE).toString('base64')}" x="100" y="50" transform="scale(0.2)"/></a>`,
   'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
 };
 test('AC1: a link is where a browser has it', async () => {
@@ -580,6 +581,15 @@ test('AC1: the links stay those of the picture that is shown, until a refresh', 
   await viewer().locator('h1').hover();
   await moveTo(image('A drawing'), NOTES);
   await expect(preview()).toContainText('new.md');
+});
+
+test('AC1: a file that changes before the mouse was on the image does not change the links yet', async () => {
+  await openFolder();
+  await expect.poll(() => image('A drawing').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(600);
+  await settle();
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('../docs/C%23%20notes.md#two', 'new.md'));
+  await moveTo(image('A drawing'), NOTES);
+  await expect(preview()).toContainText('notes.md');
 });
 
 test('AC3: the buttons are in sight on an image that is higher than the window', async () => {

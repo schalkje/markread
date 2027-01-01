@@ -22,13 +22,13 @@ const XLINK = 'http://www.w3.org/1999/xlink';
 const XML = 'http://www.w3.org/XML/1998/namespace';
 
 const TAGS: readonly string[] = [
-  'svg', 'g', 'a', 'defs', 'symbol', 'use', 'style', 'switch',
+  'svg', 'g', 'a', 'defs', 'symbol', 'use', 'style', 'switch', 'image',
   'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'text', 'tspan', 'textPath',
   'clipPath', 'mask', 'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
 ];
 
 /**
- * A picture can be clicked where it is, without the picture itself. HTML is left out, but a `<switch>`
+ * A picture from elsewhere can be clicked where it is, without the picture itself. HTML is left out, but a `<switch>`
  * has to see that it was there, or it draws what is meant for a browser without HTML.
  */
 const STAND_IN = new Map([['image', 'rect'], ['foreignObject', 'g']]);
@@ -52,8 +52,14 @@ const canLoad = (css: string): boolean => LOAD.test(css.replace(LOCAL, ' '));
 /** Also when an escape can hide it */
 const loads = (css: string): boolean => css.includes('\\') || canLoad(css);
 
-/** CSS that looks at the size of the image; in the copy it would look at that of the window */
+/** What looks at the size of the image; in the copy it would look at that of the window */
 const DEPENDS_ON_SIZE = /@media[^{]*(width|height|orientation|aspect-ratio)|\d(vw|vh|vi|vb|vmin|vmax)\b/i;
+const dependsOnSize = (element: Element): boolean => (element.localName === 'style'
+  ? DEPENDS_ON_SIZE.test(element.textContent ?? '')
+  : Array.from(element.attributes).some(({ localName, value }) => localName !== 'href' && DEPENDS_ON_SIZE.test(value)));
+
+/** A picture that is in the SVG itself */
+const isOwnPicture = (address: string): boolean => /^\s*data:image\//i.test(address);
 
 const ROOT = 'data-svg-root';
 
@@ -66,7 +72,10 @@ purify.addHook('uponSanitizeAttribute', (node, data) => {
   // Only a link leads out of the SVG; a shape, a gradient or a line for text is used from the file itself
   if (data.attrName !== 'href') {
     if (loads(data.attrValue)) data.keepAttr = false;
-  } else if (node.nodeName.toLowerCase() !== 'a') data.keepAttr = data.attrValue.trim().startsWith('#');
+  } else if (node.nodeName.toLowerCase() !== 'a') {
+    data.keepAttr = data.attrValue.trim().startsWith('#')
+      || (node.nodeName.toLowerCase() === 'image' && isOwnPicture(data.attrValue));
+  }
   if (data.attrName === 'target' && data.attrValue === '_blank') data.forceKeepAttr = true;
 });
 
@@ -123,7 +132,9 @@ function cleanStyleAttribute(css: string): string {
  * that is in it.
  */
 function copyKnown(from: Element, target: Document): SVGElement {
-  const copy = target.createElementNS(SVG, STAND_IN.get(from.localName) ?? from.localName);
+  const isOwn = from.localName === 'image'
+    && isOwnPicture(from.getAttribute('href') ?? from.getAttributeNS(XLINK, 'href') ?? '');
+  const copy = target.createElementNS(SVG, (!isOwn && STAND_IN.get(from.localName)) || from.localName);
   for (const { namespaceURI, localName, value } of Array.from(from.attributes)) {
     if (namespaceURI === XLINK && localName === 'href') {
       if (!from.hasAttribute('href')) copy.setAttribute('href', value);
@@ -139,7 +150,7 @@ function copyKnown(from: Element, target: Document): SVGElement {
     return copy;
   }
   if (from.localName === 'foreignObject') return copy;
-  if (from.localName === 'image') {
+  if (from.localName === 'image' && !isOwn) {
     copy.removeAttribute('href');
     copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; fill: #000 !important`);
   }
@@ -207,12 +218,12 @@ const ROOT_STYLE = [
 export function createLinkCopy(source: string, size: { width: number; height: number }): SVGSVGElement | null {
   if (source.length > MAX_LENGTH) return null;
   const drawing = new DOMParser().parseFromString(source, 'image/svg+xml');
-  const root = drawing.documentElement;
+  const root: Element = drawing.documentElement;
   if (root.localName !== 'svg' || drawing.getElementsByTagName('parsererror').length > 0) return null;
   if (drawing.getElementsByTagNameNS(SVG, 'a').length === 0) return null;
   if (drawing.getElementsByTagName('*').length > MAX_ELEMENTS) return null;
   // No links are better than links in the wrong place
-  if (Array.from(drawing.getElementsByTagNameNS(SVG, 'style')).some((style) => DEPENDS_ON_SIZE.test(style.textContent ?? ''))) return null;
+  if (Array.from(drawing.getElementsByTagNameNS(SVG, '*')).some((element) => element !== root && dependsOnSize(element))) return null;
 
   const known = document.implementation.createDocument(SVG, 'svg');
   known.replaceChild(copyKnown(root, known), known.documentElement);

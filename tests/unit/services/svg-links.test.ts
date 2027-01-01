@@ -30,6 +30,8 @@ describe('createLinkCopy', () => {
     for (const css of ['@media (max-width: 500px) { a { display: none } }', 'text { font-size: 5vw }']) {
       expect(copyOf(`<style>${css}</style>${LINK}`)).toBeNull();
     }
+    expect(copyOf(`<rect width="50vw"/>${LINK}`)).toBeNull();
+    expect(copyOf(`<text style="font-size: 5vw">T</text>${LINK}`)).toBeNull();
     expect(copyOf(`<style>@media screen { a { width: 5px } }</style>${LINK}`)).not.toBeNull();
     expect(copyOf(`<g id="a">${LINK}<use href="#b"/></g><g id="b"><use href="#a"/></g>`)).toBeNull();
   });
