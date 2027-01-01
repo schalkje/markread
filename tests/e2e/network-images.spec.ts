@@ -82,6 +82,12 @@ test('no other way in: an mdfile address, looking up an image, and copying one',
   expect(await status(`mdfile:///%5C%5C.%5C%5CC:%5C..%5C..%5CUNC%5C${SHARE}/a.png`)).toBe(403);
   expect(await status(`mdfile:///${encodeURI(path.join(root, 'local bg.png').replace(/\\/g, '/'))}`)).toBe(200);
 
+  // Windows opens `linked.` as `linked`, so a link could hide behind the dot
+  fs.symlinkSync(root, path.join(root, 'linked'), 'junction');
+  const linked = (name: string) => `mdfile:///${encodeURI(path.join(root, name, 'local.png').replace(/\\/g, '/'))}`;
+  expect(await status(linked('linked'))).toBe(200);
+  expect(await status(linked('linked.'))).toBe(403);
+
   const result = await page.evaluate(({ basePath, relativePath }) =>
     (window as unknown as { electronAPI: { file: { resolvePath: (p: unknown) => Promise<unknown> } } })
       .electronAPI.file.resolvePath({ basePath, relativePath }), { basePath: path.join(root, 'README.md'), relativePath: `//${SHARE}/a.png` });

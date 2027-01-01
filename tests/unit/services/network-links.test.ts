@@ -31,12 +31,21 @@ describe.runIf(process.platform === 'win32')('mayOpen', () => {
     ['a file', 'Q:\\docs\\a.png', '\\\\blocked.invalid\\s\\a.png'],
     ['a folder above it', 'Q:\\docs', '\\\\blocked.invalid\\s'],
     ['a device', 'Q:\\docs', '\\??\\UNC\\blocked.invalid\\s'],
+    ['a device by its own name', 'Q:\\docs', '\\Device\\Mup\\blocked.invalid\\s'],
     ['a device by another name', 'Q:\\docs', '\\\\?\\GLOBALROOT\\Device\\Mup\\blocked.invalid\\s'],
   ])('refuses a link: %s', async (_name, link, target) => {
     links.set(link, target);
     expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(false);
     expect(await access.mayOpenFileUrl('file:///Q:/docs/a.png')).toBe(false);
     expect(asked.filter((file) => file.includes('blocked.invalid'))).toEqual([]);
+  });
+
+  it('refuses an address with a name that Windows opens as another one', async () => {
+    for (const name of ['docs.', 'docs...', 'docs%20', 'docs.%20.']) {
+      expect(await access.mayOpenFileUrl(`file:///Q:/${name}/a.png`)).toBe(false);
+    }
+    expect(await access.mayOpenFileUrl('file:///Q:/docs/a.png.')).toBe(false);
+    expect(await access.mayOpenFileUrl('file:///Q:/.docs/v1.0/a%20b.png')).toBe(true);
   });
 
   it('refuses a link behind another link, and links in a circle', async () => {

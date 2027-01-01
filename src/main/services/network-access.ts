@@ -38,8 +38,8 @@ async function followLink(filePath: string): Promise<string | null> {
     current = path.join(current, name);
     const target = await readlink(current).catch(() => null);
     if (target === null) continue;
-    // Windows writes `\\?\` in a link as `\??\`
-    const written = process.platform === 'win32' ? target.replace(/^\\\?\?\\/, '\\\\?\\') : target;
+    // Windows writes `\\?\` in a link as `\??\`, and a device can also have its own name there
+    const written = process.platform === 'win32' ? target.replace(/^\\(\?\?\\|(?=Device\\))/i, '\\\\?\\') : target;
     return path.resolve(folder, written, ...names.slice(index + 1));
   }
   return null;
@@ -106,7 +106,12 @@ export function mayLoadFileUrl(url: string): boolean {
 /** `mayOpen` for a `file:` address that the window wants to load */
 export async function mayOpenFileUrl(url: string): Promise<boolean> {
   try {
-    return mayLoadFileUrl(url) && await mayOpen(fileURLToPath(url));
+    if (!mayLoadFileUrl(url)) return false;
+    const filePath = fileURLToPath(url);
+    // Windows leaves out dots and spaces at the end of a name when the window opens the file, but
+    // not when `readlink` looks for it, which then misses a link
+    if (process.platform === 'win32' && filePath.split(path.sep).some((name) => /[. ]$/.test(name))) return false;
+    return await mayOpen(filePath);
   } catch {
     return false; // No path on this computer
   }
