@@ -114,6 +114,30 @@ describe.runIf(process.platform === 'win32')('mayOpen', () => {
     expect(await access.mayOpen('\\\\nas.invalid\\s\\a.png')).toBe(true);
   });
 
+  it('refuses another way to write the name of a link, before it asks anything about it', async () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'markread-links-')));
+    const junction = path.join(root, 'linked');
+    try {
+      fs.mkdirSync(path.join(root, 'real'));
+      fs.writeFileSync(path.join(root, 'real', 'a.png'), 'x');
+      fs.symlinkSync(path.join(root, 'real'), junction, 'junction');
+      links.set(junction, '\\\\blocked.invalid\\s');
+      // Windows does go through the link for this name
+      expect(fs.readFileSync(`${junction}:$I30\\a.png`, 'utf8')).toBe('x');
+      for (const name of ['linked', 'linked:$I30', 'linked:$i30:$INDEX_ALLOCATION', 'linked::$INDEX_ALLOCATION']) {
+        asked.length = 0;
+        expect(await access.mayOpen(path.join(root, name, 'a.png'))).toBe(false);
+        expect(await access.mayOpenFileUrl(`file:///${path.join(root, name, 'a.png').replace(/\\/g, '/')}`)).toBe(false);
+        expect(asked.filter((file) => file.endsWith('a.png'))).toEqual([]);
+      }
+      links.set('Q:\\docs', `${junction}:$I30`); // Also as the target of another link
+      expect(await access.mayOpen('Q:\\docs\\a.png')).toBe(false);
+    } finally {
+      fs.rmdirSync(junction);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('follows a real junction on this computer', async () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'markread-links-')));
     try {

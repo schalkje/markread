@@ -166,11 +166,18 @@ export function mayRead(filePath: string): boolean {
   return host === null || openedHosts.has(host);
 }
 
+/**
+ * `folder:$I30` and `folder::$INDEX_ALLOCATION` are other ways to write `folder`. Windows goes
+ * through a link that is written so, and `readlink` does not find it. No name has a colon itself.
+ */
+const hasStream = (filePath: string): boolean =>
+  process.platform === 'win32' && filePath.slice(path.parse(filePath).root.length).includes(':');
+
 /** Ask this before touching a path that a document names; also looking whether it exists signs in */
 export async function mayOpen(filePath: string): Promise<boolean> {
   if (!mayRead(filePath)) return false;
   try {
-    for await (const step of pathsOf(filePath)) if (!mayRead(step)) return false;
+    for await (const step of pathsOf(filePath)) if (!mayRead(step) || hasStream(step)) return false;
     return true;
   } catch {
     return false;
