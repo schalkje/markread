@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+### Fixed
+- A folder that could not be loaded completely, but of which you had opened a document, stays selected in the sidebar. The sidebar could show no folder at all.
+
 ## [0.10.1] - 2027-01-01
 
 ### Security
