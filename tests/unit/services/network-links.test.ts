@@ -114,6 +114,17 @@ describe.runIf(process.platform === 'win32')('mayOpen', () => {
     expect(await access.mayOpen('\\\\nas.invalid\\s\\a.png')).toBe(true);
   });
 
+  it.each([
+    '\\\\.\\Q:\\docs\\a.png', '\\\\?\\Q:\\docs\\a.png', '//./Q:/docs/a.png', 'Q:\\docs.\\a.png', 'Q:\\docs \\a.png', 'Q:\\docs\\a.png.',
+    'Q:\\docs:$I30\\a.png', 'Q:\\docs\\a.png:stream', 'Q:\\docs\\a\0.png', 'Q:\\do\tcs\\a.png',
+  ])('refuses a path that is not ordinary: %j', async (filePath) => {
+    expect(await access.mayOpen(filePath)).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it.each(['Q:\\.docs\\v1.0\\a b#1 %20.png', 'q:/docs/été 😀.png', 'Q:\\docs\\..\\a.png', 'Q:\\docs\\.\\a..b.png'])(
+    'opens an ordinary path: %j', async (filePath) => expect(await access.mayOpen(filePath)).toBe(true));
+
   it('refuses another way to write the name of a link, before it asks anything about it', async () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'markread-links-')));
     const junction = path.join(root, 'linked');
@@ -210,8 +221,6 @@ describe.runIf(process.platform === 'win32')('mayOpen with a link that Node cann
   it.runIf(fs.existsSync('C:\\PROGRA~1'))('opens a real short name, next to real links', async () => {
     tags.set('C:\\PROGRA~1', 'real');
     expect(await access.mayOpen('C:\\PROGRA~1\\a.png')).toBe(true);
-    tags.set('\\\\.\\C:\\PROGRA~1', 'real');
-    expect(await access.mayOpen('\\\\.\\C:\\PROGRA~1\\a.png')).toBe(true);
   });
 
   it('opens what is behind it after the reader did, and nothing behind another one', async () => {

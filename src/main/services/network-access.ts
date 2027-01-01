@@ -167,17 +167,24 @@ export function mayRead(filePath: string): boolean {
 }
 
 /**
- * `folder:$I30` and `folder::$INDEX_ALLOCATION` are other ways to write `folder`. Windows goes
- * through a link that is written so, and `readlink` does not find it. No name has a colon itself.
+ * Whether Windows and Node read this path in the same way: on a drive or `\\server`, with names that
+ * Windows takes as they are written. It leaves out a dot or space at the end of a name, and
+ * `folder:$I30` is another way to write `folder`. `\\.\C:\` and `\\?\C:\` have rules of their own.
+ * In all of those a link can hide from `readlink`, and no ordinary path needs them.
  */
-const hasStream = (filePath: string): boolean =>
-  process.platform === 'win32' && filePath.slice(path.parse(filePath).root.length).includes(':');
+function isPlain(filePath: string): boolean {
+  if (process.platform !== 'win32') return true;
+  const { root } = path.parse(filePath);
+  return /^([a-z]:\\|\\\\[^\\?.])/i.test(root)
+    // eslint-disable-next-line no-control-regex
+    && !filePath.slice(root.length).split('\\').some((name) => /[:\x00-\x1f]|[. ]$/.test(name));
+}
 
 /** Ask this before touching a path that a document names; also looking whether it exists signs in */
 export async function mayOpen(filePath: string): Promise<boolean> {
   if (!mayRead(filePath)) return false;
   try {
-    for await (const step of pathsOf(filePath)) if (!mayRead(step) || hasStream(step)) return false;
+    for await (const step of pathsOf(filePath)) if (!mayRead(step) || !isPlain(step)) return false;
     return true;
   } catch {
     return false;
@@ -201,9 +208,6 @@ export async function mayOpenFileUrl(url: string): Promise<boolean> {
   try {
     if (!mayLoadFileUrl(url)) return false;
     const filePath = fileURLToPath(url);
-    // Windows leaves out dots and spaces at the end of a name when the window opens the file, but
-    // not when `readlink` looks for it, which then misses a link
-    if (process.platform === 'win32' && filePath.split(path.sep).some((name) => /[. ]$/.test(name))) return false;
     // The window follows a shortcut of Windows too, and no image is one
     if (/\.lnk$/i.test(filePath)) return false;
     return await mayOpen(filePath);
