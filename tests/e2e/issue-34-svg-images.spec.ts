@@ -504,6 +504,7 @@ test('AC1: links around a shape from elsewhere in the file, and around all of a 
 });
 
 // What a click hits in the image is what it hits when a browser opens the SVG by itself
+const FONT = fs.readFileSync(path.join(__dirname, '../../node_modules/katex/dist/fonts/KaTeX_Typewriter-Regular.woff2')).toString('base64');
 const LINK_CASES: Record<string, string> = {
   'an outline over another link': '<a href="a.md"><rect x="110" y="15" width="160" height="60"/></a><a href="b.md"><path d="M10 10 H500 V180" fill="none" stroke="black" stroke-width="4"/></a>',
   'a shape on top of a link': '<a href="a.md"><rect width="400" height="180"/></a><rect x="100" y="50" width="100" height="80" fill="red"/><rect x="250" y="50" width="100" height="80" fill="none" stroke="red"/>',
@@ -516,6 +517,9 @@ const LINK_CASES: Record<string, string> = {
   'a class with an escape in its style': '<style>.\\31 a { display: none }</style><a href="a.md"><rect width="300" height="200"/></a><a class="1a" href="hidden.md"><rect width="300" height="200"/></a>',
   'a style for the element around it': '<style>:host { width: 1200px !important; right: auto !important } :h\\6fst { left: 99px !important }</style><a href="a.md"><rect width="300" height="100"/></a>',
   'a picture without a size': `<a href="a.md"><image href="data:image/png;base64,${fs.readFileSync(PICTURE).toString('base64')}" x="100" y="50" transform="scale(0.2)"/></a>`,
+  'a font in the SVG': `<style>@font-face { font-family: "Own"; src: url(data:font/woff2;base64,${FONT}) } .own { font: 30px Own, serif }</style>`
+    + '<a href="a.md"><text class="own" x="5" y="40">Open WWW iii the guide</text></a><a href="b.md"><text font-family="\'Own\', serif" font-size="30" x="5" y="100">Open WWW iii the guide</text></a>'
+    + '<a href="c.md"><text style="font-family: own; font-size: 30px" x="5" y="160">Open WWW iii the guide</text></a>',
   'mouse switched off': '<a href="a.md" pointer-events="none"><rect width="200" height="200"/></a><a href="b.md"><rect x="100" width="50" height="50" style="pointer-events: all" fill="none"/></a>',
 };
 test('AC1: a link is where a browser has it', async () => {
@@ -529,7 +533,8 @@ test('AC1: a link is where a browser has it', async () => {
     const expected = await electronApp.evaluate(async ({ BrowserWindow }, file) => {
       const window = new BrowserWindow({ show: false, width: 700, height: 300 });
       await window.loadFile(file);
-      const found = await window.webContents.executeJavaScript(`(() => { const found = [];
+      const found = await window.webContents.executeJavaScript(`(async () => { const found = [];
+        document.querySelector('text')?.getBBox(); await document.fonts.ready;
         for (let y = 5; y < 200; y += 20) for (let x = 5; x < 600; x += 20) {
           found.push(document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href') ?? '');
         } return found; })()`);
@@ -540,6 +545,7 @@ test('AC1: a link is where a browser has it', async () => {
 
     await moveTo(image(name), { x: 5, y: 100 });
     await expect(page.locator('.svg-links')).toBeAttached();
+    await page.evaluate(() => document.fonts.ready);
     const actual = await page.evaluate(() => {
       const host = document.querySelector('.svg-links > div')!;
       const box = host.getBoundingClientRect();
@@ -683,6 +689,19 @@ test('AC3: the buttons of a wide image are in sight when the page is zoomed in',
   await page.mouse.move(500, 400);
   await page.mouse.move(503, 400);
   await expect(button('open-tab')).toBeInViewport();
+});
+
+test('AC4: an SVG with space around it keeps its shape as PNG', async () => {
+  await openFolder('# Readme\n\n<img src="images/drawing.svg" alt="padded" width="400" style="padding: 20px; box-sizing: content-box">\n');
+  const padding = await image('padded').evaluate((img) => getComputedStyle(img).paddingLeft);
+  expect(padding).toBe('20px');
+  const file = path.join(root, 'padded.png');
+  await saveTo(file);
+  await moveTo(image('padded'), NO_LINK);
+  await button('download').click();
+  await expect.poll(() => fs.existsSync(file)).toBe(true);
+  const size = await electronApp.evaluate(({ nativeImage }, png) => nativeImage.createFromPath(png).getSize(), file);
+  expect(size.width / size.height).toBeCloseTo(3, 1);
 });
 
 test('AC4: an SVG that cannot be drawn as PNG can still be saved', async () => {

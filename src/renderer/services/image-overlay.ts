@@ -85,7 +85,11 @@ export function listenForImages(
     overlay.className = 'image-overlay';
     container.append(overlay);
 
-    const shown = { width: image.clientWidth, height: image.clientHeight };
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(image);
+    const shown = {
+      width: image.clientWidth - (parseFloat(paddingLeft) || 0) - (parseFloat(paddingRight) || 0),
+      height: image.clientHeight - (parseFloat(paddingTop) || 0) - (parseFloat(paddingBottom) || 0),
+    };
     let bar: HTMLElement | null = null;
     if (hasRoomForButtons(shown.width, shown.height)) {
       overlay.insertAdjacentHTML('beforeend', createButtonBarHTML(false));

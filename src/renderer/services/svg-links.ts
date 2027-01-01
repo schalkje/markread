@@ -54,9 +54,14 @@ const loads = (css: string): boolean => css.includes('\\') || canLoad(css);
 
 /** What looks at the size of the image; in the copy it would look at that of the window */
 const DEPENDS_ON_SIZE = /@media[^{]*(width|height|orientation|aspect-ratio)|\d(vw|vh|vi|vb|vmin|vmax)\b/i;
-const dependsOnSize = (element: Element): boolean => (element.localName === 'style'
-  ? DEPENDS_ON_SIZE.test(element.textContent ?? '')
-  : Array.from(element.attributes).some(({ localName, value }) => localName !== 'href' && DEPENDS_ON_SIZE.test(value)));
+const SIZE_OF_WINDOW = /(^|[\s,])[-+.\d]+(vw|vh|vi|vb|vmin|vmax)(?=$|[\s,])/i;
+/** Without the data of a font or a picture, which can hold any text */
+const withoutData = (css: string): string => css.replace(/url\([^)]*\)|"[^"]*"|'[^']*'/g, ' ');
+const dependsOnSize = (element: Element): boolean =>
+  (element.localName === 'style' && DEPENDS_ON_SIZE.test(withoutData(element.textContent ?? '')))
+  || Array.from(element.attributes).some(({ localName, value }) => (localName === 'style'
+    ? DEPENDS_ON_SIZE.test(withoutData(value))
+    : !['id', 'class', 'href'].includes(localName) && SIZE_OF_WINDOW.test(value)));
 
 /** A picture that is in the SVG itself */
 const isOwnPicture = (address: string): boolean => /^\s*data:image\//i.test(address);
@@ -86,12 +91,64 @@ function cleanDeclarations(style: CSSStyleDeclaration): void {
   }
 }
 
+/**
+ * The fonts that an SVG holds itself. A page does not see those of a part of it, so they are added to
+ * the page while the copy is there, under a name that nothing else has.
+ */
+interface OwnFonts {
+  names: Map<string, string>;
+  faces: FontFace[];
+}
+const fontsOfCopy = new WeakMap<SVGSVGElement, FontFace[]>();
+let fontCount = 0;
+
+/** As CSS compares them, which looks at the name only */
+const plainName = (family: string): string => family.trim().replace(/^(["'])(.*)\1$/, '$2').toLowerCase();
+
+function findFonts(styles: Element[]): OwnFonts {
+  const fonts: OwnFonts = { names: new Map(), faces: [] };
+  for (const rule of styles.flatMap((style) => Array.from(readStyles(style.textContent ?? '')?.cssRules ?? []))) {
+    if (!(rule.cssText.startsWith('@font-face') && 'style' in rule)) continue;
+    const { style } = rule as CSSFontFaceRule;
+    const data = /url\(\s*["']?(data:[^"')\s]+)["']?\s*\)/i.exec(style.getPropertyValue('src'))?.[1];
+    const family = plainName(style.getPropertyValue('font-family'));
+    if (!data || !family) continue;
+    const name = fonts.names.get(family) ?? `svg-links-font-${++fontCount}`;
+    fonts.names.set(family, name);
+    fonts.faces.push(new FontFace(name, `url("${data}")`, {
+      weight: style.getPropertyValue('font-weight') || 'normal',
+      style: style.getPropertyValue('font-style') || 'normal',
+      stretch: style.getPropertyValue('font-stretch') || 'normal',
+      unicodeRange: style.getPropertyValue('unicode-range') || 'U+0-10FFFF',
+    }));
+  }
+  return fonts;
+}
+
+const renameFonts = (families: string, { names }: OwnFonts): string =>
+  families.split(',').map((family) => names.get(plainName(family)) ?? family).join(',');
+
+function renameFontsIn(style: CSSStyleDeclaration, fonts: OwnFonts): void {
+  const families = style.getPropertyValue('font-family');
+  if (families) style.setProperty('font-family', renameFonts(families, fonts), style.getPropertyPriority('font-family'));
+}
+
+/** Read styles in a document that shows nothing, and so loads nothing */
+function readStyles(css: string): CSSStyleSheet | null {
+  const inert = document.implementation.createHTMLDocument('');
+  const element = inert.createElement('style');
+  element.textContent = css;
+  inert.head.append(element);
+  return element.sheet;
+}
+
 /** The same for rules, also for those inside `@media` and the like. A rule that still loads something goes. */
-function cleanRules(parent: CSSStyleSheet | CSSGroupingRule): void {
+function cleanRules(parent: CSSStyleSheet | CSSGroupingRule, fonts: OwnFonts): void {
   for (let i = parent.cssRules.length - 1; i >= 0; i--) {
     const rule = parent.cssRules[i];
     if ('style' in rule) cleanDeclarations(rule.style as CSSStyleDeclaration);
-    if ('insertRule' in rule) cleanRules(rule as CSSGroupingRule);
+    if ('selectorText' in rule) renameFontsIn((rule as CSSStyleRule).style, fonts);
+    if ('insertRule' in rule) cleanRules(rule as CSSGroupingRule, fonts);
     const own = 'selectorText' in rule ? (rule as CSSStyleRule).style.cssText
       : 'insertRule' in rule ? (rule as CSSConditionRule).conditionText ?? ''
         : rule.cssText;
@@ -106,23 +163,21 @@ function cleanRules(parent: CSSStyleSheet | CSSGroupingRule): void {
 const asInOwnDocument = (css: string): string =>
   css.replace(/:root\b/gi, `[${ROOT}]`).replace(/:host(-context)?\b/gi, ':not(*)');
 
-/** The styles of an SVG without what loads something. They are read in a document that shows nothing. */
-function cleanStyles(css: string): string {
-  if (!loads(css)) return asInOwnDocument(css);
-  const inert = document.implementation.createHTMLDocument('');
-  const element = inert.createElement('style');
-  element.textContent = css;
-  inert.head.append(element);
-  if (!element.sheet) return '';
-  cleanRules(element.sheet);
-  return asInOwnDocument(Array.from(element.sheet.cssRules).map((rule) => rule.cssText).join('\n'));
+/** The styles of an SVG without what loads something */
+function cleanStyles(css: string, fonts: OwnFonts): string {
+  if (!loads(css) && fonts.names.size === 0) return asInOwnDocument(css);
+  const sheet = readStyles(css);
+  if (!sheet) return '';
+  cleanRules(sheet, fonts);
+  return asInOwnDocument(Array.from(sheet.cssRules).map((rule) => rule.cssText).join('\n'));
 }
 
-function cleanStyleAttribute(css: string): string {
-  if (!loads(css)) return css;
+function cleanStyleAttribute(css: string, fonts: OwnFonts): string {
+  if (!loads(css) && fonts.names.size === 0) return css;
   const element = document.implementation.createHTMLDocument('').createElement('div');
   element.style.cssText = css;
   cleanDeclarations(element.style);
+  renameFontsIn(element.style, fonts);
   return element.style.cssText;
 }
 
@@ -131,7 +186,7 @@ function cleanStyleAttribute(css: string): string {
  * `xlink:href`, or in another prefix for the same thing. An element that is not known goes with all
  * that is in it.
  */
-function copyKnown(from: Element, target: Document): SVGElement {
+function copyKnown(from: Element, target: Document, fonts: OwnFonts): SVGElement {
   const isOwn = from.localName === 'image'
     && isOwnPicture(from.getAttribute('href') ?? from.getAttributeNS(XLINK, 'href') ?? '');
   const copy = target.createElementNS(SVG, (!isOwn && STAND_IN.get(from.localName)) || from.localName);
@@ -141,12 +196,13 @@ function copyKnown(from: Element, target: Document): SVGElement {
     } else if (namespaceURI === XML && localName === 'space') {
       copy.setAttributeNS(XML, 'xml:space', value);
     } else if (!namespaceURI) {
-      copy.setAttribute(localName, localName === 'style' ? cleanStyleAttribute(value) : value);
+      copy.setAttribute(localName, localName === 'style' ? cleanStyleAttribute(value, fonts)
+        : localName === 'font-family' ? renameFonts(value, fonts) : value);
     }
   }
 
   if (from.localName === 'style') {
-    copy.textContent = cleanStyles(from.textContent ?? '');
+    copy.textContent = cleanStyles(from.textContent ?? '', fonts);
     return copy;
   }
   if (from.localName === 'foreignObject') return copy;
@@ -160,7 +216,7 @@ function copyKnown(from: Element, target: Document): SVGElement {
       copy.append(child.textContent ?? '');
     } else if (child instanceof Element && child.namespaceURI === SVG
       && (TAGS.includes(child.localName) || STAND_IN.has(child.localName))) {
-      copy.append(copyKnown(child, target));
+      copy.append(copyKnown(child, target, fonts));
     }
   }
   return copy;
@@ -226,7 +282,8 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   if (Array.from(drawing.getElementsByTagNameNS(SVG, '*')).some((element) => element !== root && dependsOnSize(element))) return null;
 
   const known = document.implementation.createDocument(SVG, 'svg');
-  known.replaceChild(copyKnown(root, known), known.documentElement);
+  const fonts = findFonts(Array.from(drawing.getElementsByTagNameNS(SVG, 'style')));
+  known.replaceChild(copyKnown(root, known, fonts), known.documentElement);
 
   const clean = purify.sanitize(new XMLSerializer().serializeToString(known), {
     ALLOWED_TAGS: [...TAGS], // It changes the list it gets
@@ -252,6 +309,7 @@ export function createLinkCopy(source: string, size: { width: number; height: nu
   // After the style of the SVG, which can hold the font of the text
   copy.setAttribute('style', `${copy.getAttribute('style') ?? ''}; ${ROOT_STYLE}`);
   copy.setAttribute(ROOT, '');
+  fontsOfCopy.set(copy, fonts.faces);
   return copy;
 }
 
@@ -278,6 +336,8 @@ export function addLinkCopy(
   // An image does not take the font of the page
   style.textContent = ':host { all: initial; position: absolute; inset: 0; cursor: inherit; }';
   shadow.append(style, copy);
+  const fonts = fontsOfCopy.get(copy) ?? [];
+  for (const face of fonts) document.fonts.add(face);
   container.append(frame);
 
   // An image can be in a link of the document
@@ -291,5 +351,6 @@ export function addLinkCopy(
   return () => {
     stop();
     frame.remove();
+    for (const face of fonts) document.fonts.delete(face);
   };
 }
