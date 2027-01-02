@@ -15,9 +15,8 @@ interface UIState {
 
   // Actions
   setGlobalZoom: (level: number) => Promise<void>;
-  incrementGlobalZoom: (delta: number) => void;
+  incrementGlobalZoom: (delta: number) => Promise<void>;
   resetGlobalZoom: () => void;
-  initializeGlobalZoom: () => Promise<void>;
 }
 
 const MIN_GLOBAL_ZOOM = 50;
@@ -42,13 +41,6 @@ export const useUIStore = create<UIState>((set, get) => ({
 
       if (result?.success) {
         set({ globalZoomLevel: clampedLevel });
-
-        // Persist to UIState
-        await window.electronAPI?.uiState?.save({
-          uiState: {
-            globalZoomLevel: clampedLevel,
-          }
-        });
       }
     } catch (error) {
       console.error('Failed to set global zoom:', error);
@@ -56,12 +48,17 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   /**
-   * Increment global zoom by delta (e.g., +10 or -10)
+   * Increment global zoom by delta (e.g., +10 or -10).
+   * Counts from the level that the window has: Chromium remembers it after a restart, and
+   * shares it between the windows (issue #83).
    */
-  incrementGlobalZoom: (delta: number) => {
-    const { globalZoomLevel, setGlobalZoom } = get();
-    const newLevel = globalZoomLevel + delta;
-    setGlobalZoom(newLevel);
+  incrementGlobalZoom: async (delta: number) => {
+    const current = await window.electronAPI?.window?.getGlobalZoom();
+    if (!current?.success) {
+      console.error('Failed to read global zoom:', current?.error);
+      return;
+    }
+    await get().setGlobalZoom(Math.round(current.zoomFactor * 100) + delta);
   },
 
   /**
@@ -70,22 +67,6 @@ export const useUIStore = create<UIState>((set, get) => ({
   resetGlobalZoom: () => {
     const { setGlobalZoom } = get();
     setGlobalZoom(DEFAULT_GLOBAL_ZOOM);
-  },
-
-  /**
-   * Initialize global zoom from persisted UIState
-   */
-  initializeGlobalZoom: async () => {
-    try {
-      const uiState = await window.electronAPI?.uiState?.load();
-      const savedZoom = uiState?.globalZoomLevel || DEFAULT_GLOBAL_ZOOM;
-
-      // Apply saved zoom
-      const { setGlobalZoom } = get();
-      await setGlobalZoom(savedZoom);
-    } catch (error) {
-      console.error('Failed to initialize global zoom:', error);
-    }
   },
 }));
 

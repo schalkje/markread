@@ -311,7 +311,6 @@ export interface UIState {
   folders: Folder[];                 // Array of open folders
   recentItems: RecentItem[];         // Global recent files/folders (max 20)
   splitLayouts: Record<string, PanelLayout>; // Split layouts per folder
-  globalZoomLevel?: number;          // Global window zoom level (50-300%, optional)
   showOutline?: boolean;             // Outline panel visibility (issue #25)
   outlineWidth?: number;             // Outline panel width in px, 170-600 (issue #25)
   outlineFollow?: boolean;           // Outline follows the reading position (issue #25)

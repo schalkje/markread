@@ -10,9 +10,6 @@ import { saveUIState } from './ui-state-manager';
 // Track all windows
 const windows = new Map<number, BrowserWindow>();
 
-// T051c: Track zoom levels per window (50%-300% = 0.5-3.0 zoom factor)
-const windowZoomLevels = new Map<number, number>();
-
 // T166: Debounce helper for window bounds saving
 let saveWindowBoundsTimeout: NodeJS.Timeout | null = null;
 const SAVE_WINDOW_BOUNDS_DEBOUNCE_MS = 500;
@@ -176,9 +173,6 @@ export function setGlobalZoom(windowId: number, zoomFactor: number): number {
   // Apply zoom to window's web contents
   window.webContents.setZoomFactor(clampedZoom);
 
-  // Store zoom level for this window
-  windowZoomLevels.set(windowId, clampedZoom);
-
   console.log(`Set global zoom for window ${windowId}: ${Math.round(clampedZoom * 100)}%`);
 
   return clampedZoom;
@@ -190,14 +184,6 @@ export function setGlobalZoom(windowId: number, zoomFactor: number): number {
  * @returns The current zoom factor (defaults to 1.0)
  */
 export function getGlobalZoom(windowId: number): number {
-  return windowZoomLevels.get(windowId) || 1.0;
-}
-
-/**
- * Restore global zoom for a window from saved state
- * @param windowId - The BrowserWindow ID
- * @param zoomFactor - Saved zoom factor
- */
-export function restoreGlobalZoom(windowId: number, zoomFactor: number): void {
-  setGlobalZoom(windowId, zoomFactor);
+  const window = windows.get(windowId);
+  return window && !window.isDestroyed() ? window.webContents.getZoomFactor() : 1.0;
 }

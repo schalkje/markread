@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - MarkRead remembers whether the outline shows, its width and *Follow scroll* when it starts again. They were saved but not read back.
 - With the outline on the left and the sidebar hidden, `Ctrl+Alt+O` shows both. It first switched off an outline that could not be seen.
+- *Zoom In* and *Zoom Out* of the application go on from the zoom level of the window. After a restart, and in a second window, they counted from 100%, so zooming in could make everything smaller.
 - The outline no longer takes the keyboard each time it appears after `Ctrl+G` was used.
 
 ## [0.10.3] - 2027-01-02
