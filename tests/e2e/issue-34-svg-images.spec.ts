@@ -946,6 +946,33 @@ test('AC5: the folder of a document can be opened from the tab of its image', as
   await expect(page.getByText('Direct File Mode')).toHaveCount(0);
 });
 
+test('#49: the links in the tab of a drawing stay those of the picture, also after its folder is opened', async () => {
+  await expect(() => electronApp.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog;
+  }, path.join(docs, 'README.md'))).toPass({ timeout: 10000 });
+  write(path.join(docs, 'README.md'), README);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:open-file')));
+  await expect(viewer().locator('h1')).toHaveText('Readme');
+  await moveTo(image('A drawing'), NO_LINK);
+  await button('open-tab').click();
+  await expect(tabImage()).toBeVisible();
+  await settle();
+  await moveTo(tabImage(), NOTES);
+  await expect(preview()).toContainText('notes.md');
+
+  write(path.join(docs, 'images', 'drawing.svg'), DRAWING.replace('../docs/C%23%20notes.md#two', 'new.md'));
+  await page.getByRole('button', { name: /Open Folder for This/ }).click();
+  await expect(page.getByText('Direct File Mode')).toHaveCount(0);
+  await settle();
+  await moveTo(tabImage(), NOTES);
+  await expect(preview()).toContainText('notes.md');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:refresh')));
+  await settle();
+  await moveTo(tabImage(), NO_LINK);
+  await moveTo(tabImage(), NOTES);
+  await expect(preview()).toContainText('new.md');
+});
+
 test('AC5: an image from a document whose folder is closed opens on its own', async () => {
   await openFolder();
   await page.locator('.folder-switcher__button').click();

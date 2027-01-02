@@ -56,6 +56,14 @@ export function detectImageType(bytes: Uint8Array): string | undefined {
   return undefined;
 }
 
+/** Windows allows 255 characters, and the address of an image can be much longer (issue #49) */
+const MAX_NAME_LENGTH = 120;
+
+/** The start of a name, without half a character or an end that Windows does not allow */
+function shorten(name: string, length: number): string {
+  return name.slice(0, length).replace(/[\ud800-\udbff]$/, '').replace(/[. ]+$/, '');
+}
+
 /** The name to save an image under, with an extension that fits its type */
 export function getImageName(src: string, givenType: string): string {
   const type = SAME_TYPE.get(givenType) ?? givenType;
@@ -69,7 +77,14 @@ export function getImageName(src: string, givenType: string): string {
   // Characters that Windows does not allow in the name of a file
   // eslint-disable-next-line no-control-regex
   name = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
-  if (getImageType(name) === type) return name;
-  const extension = [...IMAGE_TYPES].find(([, value]) => value === type)?.[0];
-  return `${name || 'image'}${extension ? `.${extension}` : ''}`;
+  let extension = '';
+  if (getImageType(name) === type) {
+    extension = name.slice(name.lastIndexOf('.'));
+    name = name.slice(0, -extension.length);
+  } else {
+    const known = [...IMAGE_TYPES].find(([, value]) => value === type)?.[0];
+    if (known) extension = `.${known}`;
+    name ||= 'image';
+  }
+  return (name.length + extension.length > MAX_NAME_LENGTH ? shorten(name, MAX_NAME_LENGTH - extension.length) : name) + extension;
 }

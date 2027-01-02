@@ -122,8 +122,13 @@ export function openImageInTab(src: string, folderId?: string | null): void {
 /** The text of an SVG file on this computer, or null for any other image */
 export async function readSvgText(src: string): Promise<string | null> {
   const filePath = pathOfMdFileUrl(src);
+  return filePath && isSvgFile(filePath) ? svgTextOf(src, await readImage(src)) : null;
+}
+
+/** The same, for an image that was read already */
+export function svgTextOf(src: string, dataUrl: string): string | null {
+  const filePath = pathOfMdFileUrl(src);
   if (!filePath || !isSvgFile(filePath)) return null;
-  const dataUrl = await readImage(src);
   // This is done for every image that loads. Base64 takes four characters for three bytes
   return dataUrl.length * 0.75 > MAX_LENGTH + 100 ? null : readText(dataUrl);
 }
