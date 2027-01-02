@@ -2242,15 +2242,14 @@ export class FolderExportService extends EventEmitter {
    * Handles various path formats: ./file.md, file.md, subfolder/file.md
    */
   private buildFilePathMap(files: MarkdownFile[]): Map<string, number> {
-    const pathMap = new Map<string, number>();
-    files.forEach((file, index) => {
-      // Normalize path separators and remove leading ./
-      const normalizedPath = file.relativePath
-        .replace(/\\/g, '/')
-        .replace(/^\.\//, '');
-      pathMap.set(normalizedPath, index);
-      // Also add lowercase version for case-insensitive matching
-      pathMap.set(normalizedPath.toLowerCase(), index);
+    // Normalize path separators and remove leading ./
+    const paths = files.map((file) => file.relativePath.replace(/\\/g, '/').replace(/^\.\//, ''));
+    const pathMap = new Map(paths.map((filePath, index) => [filePath, index]));
+    // Also add lowercase versions for case-insensitive matching, but never over a file that is
+    // really called so (issue #73)
+    paths.forEach((filePath, index) => {
+      const lowerCase = filePath.toLowerCase();
+      if (!pathMap.has(lowerCase)) pathMap.set(lowerCase, index);
     });
     return pathMap;
   }
