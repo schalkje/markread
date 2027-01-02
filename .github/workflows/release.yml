@@ -136,18 +136,16 @@ jobs:
         }
 
         # Find installer and portable exe
-        $installer = Get-ChildItem dist/*.exe | Where-Object { $_.Name -match 'Setup' } | Select-Object -First 1
+        $installer = Get-ChildItem dist/*.exe | Where-Object { $_.Name -notmatch 'portable' } | Select-Object -First 1
         $portable = Get-ChildItem dist/*.exe | Where-Object { $_.Name -match 'portable' } | Select-Object -First 1
 
-        if ($installer) {
-          "installer-name=$($installer.Name)" >> $env:GITHUB_OUTPUT
-          "installer-path=$($installer.FullName)" >> $env:GITHUB_OUTPUT
-        }
+        if (-not $installer) { throw "There is no installer in dist/" }
+        if (-not $portable) { throw "There is no portable version in dist/" }
 
-        if ($portable) {
-          "portable-name=$($portable.Name)" >> $env:GITHUB_OUTPUT
-          "portable-path=$($portable.FullName)" >> $env:GITHUB_OUTPUT
-        }
+        "installer-name=$($installer.Name)" >> $env:GITHUB_OUTPUT
+        "installer-path=$($installer.FullName)" >> $env:GITHUB_OUTPUT
+        "portable-name=$($portable.Name)" >> $env:GITHUB_OUTPUT
+        "portable-path=$($portable.FullName)" >> $env:GITHUB_OUTPUT
       shell: pwsh
 
     - name: Verify signatures
@@ -157,7 +155,7 @@ jobs:
           Write-Host "Verifying installer signatures..." -ForegroundColor Cyan
 
           # Verify installer
-          $installer = Get-ChildItem dist/*.exe | Where-Object { $_.Name -match 'Setup' } | Select-Object -First 1
+          $installer = Get-ChildItem dist/*.exe | Where-Object { $_.Name -notmatch 'portable' } | Select-Object -First 1
           if ($installer) {
             Write-Host "Verifying: $($installer.Name)" -ForegroundColor Gray
             .\scripts\electron-sign.ps1 -Path $installer.FullName -Verify
@@ -209,13 +207,13 @@ jobs:
           - Download `${{ steps.list-artifacts.outputs.installer-name }}`
           - Run the installer and follow the wizard
           - Automatic updates enabled
-          - Digitally signed for Windows SmartScreen compatibility
+          - Signed with a certificate of the project itself, which Windows does not know. Windows can show "Windows protected your PC"; choose **More info** and then **Run anyway**
 
           **Portable Version**
           - Download `${{ steps.list-artifacts.outputs.portable-name }}`
           - Run from any location without installation
           - No registry modifications
-          - Also digitally signed for security
+          - Signed in the same way
 
           ### 📝 What's Changed
           See below for automatically generated release notes.
