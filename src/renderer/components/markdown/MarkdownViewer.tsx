@@ -65,6 +65,8 @@ export interface MarkdownViewerProps {
   isLoading?: boolean;
   /** Error message */
   error?: string | null;
+  /** Issue #68: read the file again after `error` */
+  onRetry?: () => void;
   /** Zoom level (10-2000) */
   zoomLevel?: number;
   /** Vertical scroll position to restore */
@@ -99,6 +101,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   filePath,
   isLoading = false,
   error = null,
+  onRetry,
   zoomLevel = 100,
   scrollTop,
   scrollLeft,
@@ -1573,6 +1576,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
 
 
   const retry = () => {
+    if (error) return onRetry?.();
     lastRenderRef.current = null; // Otherwise it counts as drawn already
     setRetryCount((count) => count + 1);
   };

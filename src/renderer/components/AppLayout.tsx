@@ -243,6 +243,12 @@ const AppLayout: React.FC = () => {
   // Ref to track if content was manually set (to avoid double-loading)
   const contentLoadedManually = useRef(false);
 
+  // Issue #68: Retry on the error screen. A file that failed to open from the sidebar or a search is
+  // not the current one, so that is opened again; otherwise the current file is read again.
+  const openAgainRef = useRef<(() => Promise<void>) | null>(null);
+  const isOpeningAgainRef = useRef(false);
+  const [readAttempt, setReadAttempt] = useState(0);
+
   // Ref to track which file is currently being loaded (prevents race conditions)
   const loadingFileRef = useRef<string | null>(null);
 
@@ -735,6 +741,7 @@ const AppLayout: React.FC = () => {
 
     } catch (err: any) {
       console.error('Failed to open search result file:', err);
+      openAgainRef.current = () => handleSearchResultClick(filePath, lineNumber, event, folderInfo);
       setError(err.message || 'Failed to open file');
       setIsLoading(false);
     }
@@ -2059,6 +2066,7 @@ const AppLayout: React.FC = () => {
       }
     } catch (err) {
       console.error('[AppLayout] Error reloading file:', err);
+      openAgainRef.current = null;
       setError('File was modified but failed to reload');
     }
   }, [setToast, activeTabId]);
@@ -3528,6 +3536,7 @@ const AppLayout: React.FC = () => {
             setCurrentContent(content);
             console.log('[AppLayout] Cached content for:', fileToLoad, 'length:', content.length);
           } else {
+            openAgainRef.current = null;
             setError(result?.error?.message || result?.error || 'Failed to load file');
           }
         }
@@ -3535,6 +3544,7 @@ const AppLayout: React.FC = () => {
         // Only update error if this is still the current file
         if (loadingFileRef.current === fileToLoad && currentFile === fileToLoad) {
           console.error('Error loading file:', err);
+          openAgainRef.current = null;
           setError(err instanceof Error ? err.message : 'Unknown error');
         }
       } finally {
@@ -3546,7 +3556,28 @@ const AppLayout: React.FC = () => {
     };
 
     loadFile();
-  }, [currentFile, activeTab, folders]);
+  }, [currentFile, activeTab, folders, readAttempt]);
+
+  useEffect(() => {
+    if (!error) openAgainRef.current = null;
+  }, [error]);
+
+  const retryReading = async () => {
+    if (isOpeningAgainRef.current) return; // A drive can be slow to answer
+    if (openAgainRef.current) {
+      isOpeningAgainRef.current = true;
+      try {
+        await openAgainRef.current();
+      } finally {
+        isOpeningAgainRef.current = false;
+      }
+    } else if (currentFile) {
+      contentLoadedManually.current = false;
+      // What is remembered is older than the error. A listing or an overview has no file to read.
+      if (!currentFile.endsWith(']')) contentCacheRef.current.delete(currentFile);
+      setReadAttempt((attempt) => attempt + 1);
+    }
+  };
 
   // Check if we should show UI elements
   const hasTabs = tabs.size > 0;
@@ -3865,7 +3896,7 @@ const AppLayout: React.FC = () => {
                     folderId={activeFolderId}
                     revealRequest={revealRequest}
                     onRevealHandled={handleRevealHandled}
-                    onFileSelect={async (filePath) => {
+                    onFileSelect={async function selectFile(filePath: string): Promise<void> {
                       try {
                         // Single click: Navigate within current tab, add to history
                         const activeFolder = folders.find(f => f.id === activeFolderId);
@@ -3960,10 +3991,12 @@ const AppLayout: React.FC = () => {
                             if (openedTab) setShowHome(false);
                           }
                         } else {
+                          openAgainRef.current = () => selectFile(filePath);
                           setError('Failed to load file');
                         }
                       } catch (error) {
                         console.error('[AppLayout] Error in onFileSelect:', error);
+                        openAgainRef.current = () => selectFile(filePath);
                         setError('Failed to load file');
                         setIsLoading(false);
                       }
@@ -4442,6 +4475,7 @@ const AppLayout: React.FC = () => {
               filePath={currentFile}
               isLoading={isLoading}
               error={error}
+              onRetry={retryReading}
               zoomLevel={activeTab?.zoomLevel || 100}
               scrollTop={viewerTabProps.scrollTop}
               scrollLeft={viewerTabProps.scrollLeft}
