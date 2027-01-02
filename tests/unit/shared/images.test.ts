@@ -49,4 +49,15 @@ describe('images', () => {
   ])('saves %s under a name that fits', (src, type, name) => {
     expect(getImageName(src, type)).toBe(name);
   });
+
+  it.each([
+    [`https://a.test/svg/${'x'.repeat(400)}`, 'image/svg+xml', `${'x'.repeat(116)}.svg`],
+    [`https://a.test/${'x'.repeat(400)}.JPEG`, 'image/jpeg', `${'x'.repeat(115)}.JPEG`],
+    [`https://a.test/${'x'.repeat(115)}%20.y${'z'.repeat(200)}`, 'image/png', `${'x'.repeat(115)}.png`],
+    [`https://a.test/${'😀'.repeat(100)}.png`, 'image/png', `${'😀'.repeat(58)}.png`],
+    [`https://a.test/${'x'.repeat(116)}.png`, 'image/png', `${'x'.repeat(116)}.png`],
+    [`https://a.test/${'x'.repeat(400)}`, 'image/x-unknown', 'x'.repeat(120)],
+  ])('shortens a long name (issue #49)', (src, type, name) => {
+    expect(getImageName(src, type)).toBe(name);
+  });
 });

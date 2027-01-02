@@ -8,7 +8,7 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { listenForLinks, openInNewTab, type LinkSource } from '../services/follow-link';
 import { pathOfMdFileUrl } from '@shared/utils/images';
-import { readImage, readSvgText } from '../services/image-actions';
+import { readImage, svgTextOf } from '../services/image-actions';
 import { addLinkCopy, createLinkCopy } from '../services/svg-links';
 import { useTabsStore } from '../stores/tabs';
 import './DiagramTabView.css';
@@ -95,18 +95,17 @@ export const DiagramTabView: React.FC<DiagramTabViewProps> = ({
     };
     if (!imageSrc) return listenForLinks(container, source, setHoveredLink);
 
-    if (imageState !== 'shown' || !imageSize) return;
-    let stop: (() => void) | undefined;
-    let stopped = false;
-    readSvgText(imageSrc).then((text) => {
-      const copy = text && !stopped ? createLinkCopy(text, imageSize) : null;
+    if (imageState !== 'shown' || !imageSize || !fileData) return;
+    try {
+      // From what the picture shows: the file can have changed since (issue #49)
+      const text = svgTextOf(imageSrc, fileData);
+      const copy = text ? createLinkCopy(text, imageSize) : null;
       if (!copy) return;
-      stop = addLinkCopy(container, copy, { ...source, linkBase: pathOfMdFileUrl(imageSrc) ?? undefined }, setHoveredLink);
-    }).catch((err) => console.error('The links of an image could not be read:', err));
-    return () => {
-      stopped = true;
-      stop?.();
-    };
+      return addLinkCopy(container, copy, { ...source, linkBase: pathOfMdFileUrl(imageSrc) ?? undefined }, setHoveredLink);
+    } catch (err) {
+      console.error('The links of an image could not be read:', err);
+      return;
+    }
   }, [documentPath, folderId, imageSrc, imageState, imageSize, fileData]);
 
   // Trim SVG to its actual content bounds (removes Mermaid's internal padding)

@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+### Fixed
+- Saving an image with a very long address proposes a shorter name, and the links in the tab of a drawing always fit the picture that is shown.
+
 ## [0.10.2] - 2027-01-02
 
 ### Security
