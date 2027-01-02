@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A folder that could not be loaded completely, but of which you had opened a document, stays selected in the sidebar. The sidebar could show no folder at all.
 - **Failed to Render Markdown** goes away when you open another document, or when the document is corrected on disk. **Retry** draws the document again; it gave an empty page.
+- **PDF export** includes local images in the labels of Mermaid diagrams, and local images with a full address in styles and SVG drawings. An image in a style or a drawing that a website does not give is named in the dialog after the export.
 
 ## [0.10.1] - 2027-01-01
 

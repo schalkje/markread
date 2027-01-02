@@ -3,13 +3,16 @@
  * may have written, so it cannot load files of this computer or go to another page.
  */
 
+import { createHash } from 'crypto';
 import { BrowserWindow } from 'electron';
 import type { ExportWarning } from '../../../shared/types/export';
 import {
+  addFileScript,
   FIND_MISSING_SCRIPT,
   ImageReader,
   listImagesScript,
-  setImageScript,
+  nextImagesScript,
+  showImageScript,
   toWarnings,
   type ImageSource,
   type MissingItem,
@@ -25,7 +28,7 @@ export function createExportWindow(): BrowserWindow {
       nodeIntegration: false,
       contextIsolation: true,
       offscreen: true,
-      webSecurity: true, // Images are inlined as base64 data: URIs (see loadExportPage)
+      webSecurity: true, // The page gets the files of its images from loadExportPage
     },
   });
   // A script that runs in a page never ends when the page is replaced
@@ -40,12 +43,12 @@ export function createExportWindow(): BrowserWindow {
 }
 
 /**
- * The policy for the head of the page: images as data or from https, and only the
+ * The policy for the head of the page: images as data, from https or given to the page, and only the
  * scripts with this nonce, or none. A document cannot change where the page finds them.
  */
 export function pagePolicy(nonce?: string): string {
   const scripts = nonce ? `'nonce-${nonce}'` : "'none'";
-  const policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: https:; "
+  const policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob: https:; "
     + `script-src ${scripts}; base-uri 'none'`;
   return `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
 }
@@ -66,24 +69,49 @@ export function runInPage<T>(window: BrowserWindow, script: string): Promise<T> 
 /**
  * Load the page, and put the files of its images in it, which it may not load itself.
  * The browser says which images there are, so nothing has to read HTML the way it does.
+ * Gives a function that does the same for the images that came in the page since, as Mermaid
+ * may still be drawing, and says whether there were any.
  */
 export async function loadExportPage(
   window: BrowserWindow,
   htmlPath: string,
   sourceOf: (document: number | null) => ImageSource,
   sectionMark = ''
-): Promise<void> {
+): Promise<() => Promise<boolean>> {
   // Not until everything is loaded: an image on a slow site would hold up the export
   await whilePageLives(window, new Promise<void>((resolve, reject) => {
     window.webContents.once('dom-ready', () => resolve());
     window.loadFile(htmlPath).catch(reject);
   }));
-  const images = await runInPage<PageImage[]>(window, listImagesScript(sectionMark));
+  await runInPage(window, listImagesScript(sectionMark));
   const reader = new ImageReader();
-  for (const [index, { src, document }] of images.entries()) {
-    const data = await reader.read(src, sourceOf(document));
-    if (data) await runInPage(window, setImageScript(index, data));
-  }
+  // A file that is used more than once is in the page, and in the PDF, once
+  const files = new Map<string, number>();
+  const giveFile = async (data: string | null): Promise<number | null> => {
+    if (data === null) return null;
+    const hash = createHash('sha256').update(data).digest('base64');
+    if (!files.has(hash)) {
+      await runInPage(window, addFileScript(data));
+      files.set(hash, files.size);
+    }
+    return files.get(hash)!;
+  };
+  let done = 0;
+  const embedImages = async () => {
+    const before = done;
+    let images: PageImage[];
+    do {
+      images = await runInPage<PageImage[]>(window, nextImagesScript(done));
+      for (const { src, document, waits } of images) {
+        const file = await giveFile(await reader.read(src, sourceOf(document)));
+        if (file !== null || waits) await runInPage(window, showImageScript(done, file));
+        done++;
+      }
+    } while (images.length > 0);
+    return done > before;
+  };
+  await embedImages();
+  return embedImages;
 }
 
 /** What does not show in the page; `documents` has the path of each section */

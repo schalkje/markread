@@ -245,11 +245,11 @@ test('a page without a file cannot get a file of this computer into the page its
     exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean; job?: { warnings?: unknown } }> };
   }).exportApi.exportToPdf({ htmlContent }), `<!DOCTYPE html><html><head></head><body>
     <img src="${good}">
-    <div style="width:103px;height:40px;background:url('file:///${encodeURI(file)}')"></div>
+    <img src="${good}" srcset="file:///${encodeURI(file)}">
     <script>document.querySelectorAll('img').forEach((image) => image.remove())</script></body></html>`);
   expect(result.success).toBe(true);
   expect(widthsInPdf()).toEqual([101]);
-  expect(result.job?.warnings).toEqual([{ kind: 'image', name: 'private.png' }]);
+  expect(result.job?.warnings).toEqual([{ kind: 'image', name: decodeURI(good) }]);
 });
 
 test('a document that sends the page elsewhere does not hold up the export', async () => {
@@ -337,10 +337,10 @@ test('AC4, AC7: a background image from a slow server is waited for, or reported
 
   write(path.join(docs, 'README.md'), `# Readme\n\n${background('?wait=60000')}\n`);
   await exportFromMenu('Export to PDF');
-  await expect(warnings()).toHaveText(['A background image']);
+  await expect(warnings()).toHaveText(['https://example.com/a.png?wait=60000 in README.md']);
 });
 
-test('AC4: a local image in a style or a drawing is reported', async () => {
+test('AC4: a local image in a style is embedded, and one that is missing in a drawing is reported', async () => {
   const file = write(path.join(docs, 'my banner.png'), await png(103)).replace(/\\/g, '/');
   write(path.join(docs, 'README.md'), [
     '# Readme',
@@ -351,7 +351,7 @@ test('AC4: a local image in a style or a drawing is reported', async () => {
   await serverAnswers(await png(102));
   await openFolder();
   await exportFromMenu('Export to PDF');
-  await expect(warnings()).toHaveText(['my banner.png in README.md', 'drawn.png in README.md']);
+  await expect(warnings()).toHaveText(['drawn.png in README.md']);
 });
 
 test('AC6: a diagram that fails while it is drawn is reported', async () => {
@@ -455,4 +455,214 @@ test('AC4: a server that does not answer holds up the export for ten seconds', a
   expect(Date.now() - asked).toBeGreaterThan(9000);
   expect(Date.now() - asked).toBeLessThan(20000);
   await expect(warnings()).toHaveText(['https://example.com/slow.png in README.md']);
+});
+
+/** Answer every https request by its path: this image, or 404 for one with "gone" in it */
+async function serverAnswersSome(image: Buffer): Promise<void> {
+  await electronApp.evaluate(({ session }, base64) => {
+    session.defaultSession.protocol.handle('https', (request) => request.url.includes('gone')
+      ? new Response('Not found', { status: 404 })
+      : new Response(Buffer.from(base64, 'base64')));
+  }, image.toString('base64'));
+}
+
+const diagramWith = (...labels: string[]) =>
+  `\`\`\`mermaid\ngraph TD\n${labels.map((label, i) => `  N${i}["${label}"] --> E${i}`).join('\n')}\n\`\`\`\n`;
+const fileUrl = (file: string) => `file:///${encodeURI(file.replace(/\\/g, '/'))}`;
+
+test('#45 AC1, AC4: a local image in the label of a diagram is embedded, or named with its document', async () => {
+  // The first image is slow, so that Mermaid is still drawing when the images of the page are known
+  await serverAnswers(await png(104));
+  write(path.join(docs, 'README.md'), `# Readme\n\n${diagramWith("<img src='https://example.com/a.png?wait=2000'>")}\n${diagramWith("<img src='my image.png'>", "Text <img src='good.png'>", 'No image')}\n${diagramWith("<img src='only in sub.png'>")}`);
+  write(path.join(docs, 'sub', 'page.md'), `# Page\n\n${diagramWith("<img src='only in sub.png'>", "<img src='damaged.png'>")}`);
+  write(path.join(docs, 'my image.png'), await png(101));
+  write(path.join(docs, 'good.png'), await png(102));
+  write(path.join(docs, 'sub', 'only in sub.png'), await png(103));
+  write(path.join(docs, 'sub', 'damaged.png'), 'this is no image');
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101, 102, 103, 104]);
+  await expect(warnings()).toHaveText(['only in sub.png in README.md', /^damaged\.png in sub[\\/]page\.md$/]);
+});
+
+test('#45 AC1: the label of a diagram has room for its image', async () => {
+  // The same diagram with the image as data, which Mermaid could always measure
+  const image = await png(101);
+  write(path.join(docs, 'README.md'), `# Readme\n\n${diagramWith("Text <img src='good.png'>")}\n${diagramWith(`Text <img src='data:image/png;base64,${image.toString('base64')}'>`)}`);
+  write(path.join(docs, 'good.png'), image);
+  await electronApp.evaluate(({ app }) => {
+    app.on('browser-window-created', (_event, window) => {
+      const { printToPDF } = window.webContents;
+      window.webContents.printToPDF = async (options) => {
+        (globalThis as unknown as { sizes?: unknown }).sizes = await window.webContents.mainFrame.executeJavaScript(
+          `[...document.querySelectorAll('pre.mermaid > svg')].map((svg) => svg.getAttribute('viewBox'))`);
+        return printToPDF.call(window.webContents, options);
+      };
+    });
+  });
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  await expectNothingMissing();
+  const sizes = await electronApp.evaluate(() => (globalThis as unknown as { sizes: string[] }).sizes);
+  expect(sizes).toHaveLength(2);
+  expect(sizes[0]).toBe(sizes[1]);
+});
+
+test('#45 AC1: a label whose image has an address Mermaid refuses does not stop the other diagrams', async () => {
+  write(path.join(docs, 'good.png'), await png(101));
+  write(path.join(docs, 'README.md'), `# Readme\n\n${diagramWith(`<img src='${fileUrl(path.join(docs, 'good.png'))}'>`)}\n${diagramWith("<img src='good.png'>")}`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['An image in a diagram in README.md']);
+});
+
+test('#45 AC2, AC4: an https image in a style or a drawing that does not load is named', async () => {
+  await serverAnswersSome(await png(102));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    '<style>.c::before{content:url(https://example.com/gone-before.png)}</style>',
+    '<div style="width:102px;height:40px;background:url(https://example.com/ok.png)"></div>',
+    '<div class="c" style="height:40px;background:url(https://example.com/gone.png)"></div>',
+    '<svg width="50" height="50"><image href="https://example.com/gone-drawn.png" width="50" height="50"/><image href="https://example.com/ok-drawn.png" width="50" height="50"/></svg>',
+  ].join('\n\n'));
+  write(path.join(docs, 'sub', 'page.md'), '# Page\n\n<div style="height:40px;background:url(https://example.com/gone.png)"></div>\n');
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([102]);
+  await expect(warnings()).toHaveText([
+    'https://example.com/gone.png in README.md',
+    'https://example.com/gone-before.png in README.md',
+    'https://example.com/gone-drawn.png in README.md',
+    /^https:\/\/example\.com\/gone\.png in sub[\\/]page\.md$/,
+  ]);
+});
+
+test('#45 AC2: an https image in a style is named when its server cannot be reached', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n\n<div style="height:40px;background:url(https://127.0.0.1:1/gone.png)"></div>\n');
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  await expect(warnings()).toHaveText(['https://127.0.0.1:1/gone.png in README.md']);
+});
+
+test('#45 AC3, AC4: a local image with a full address in a style or a drawing is in the PDF', async () => {
+  const address = async (width: number) => fileUrl(write(path.join(docs, `my image (${width}).png`), await png(width)));
+  const size = 'width:150px;height:40px';
+  const damaged = fileUrl(write(path.join(docs, 'damaged one.png'), 'this is no image'));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    `<style>.a{${size};background:no-repeat url("${await address(101)}")} .b::before{content:url("${await address(102)}")} @media print{.c{--image:url('${await address(103)}');${size};background-image:var(--image)}}</style>`,
+    '<div class="a"></div>', '<div class="b"></div>', '<div class="c"></div>',
+    `<div style="${size};background:url('${await address(104)}'), url('${await address(105)}')"></div>`,
+    `<svg width="150" height="40"><image href="${await address(106)}" width="150" height="40"/></svg>`,
+    `<div style="${size};background:url('${damaged}')"></div>`,
+  ].join('\n\n'));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101, 102, 103, 104, 105, 106]);
+  await expect(warnings()).toHaveText(['damaged one.png in README.md']);
+});
+
+test('odd addresses do not stop the export', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n\n<svg><image href="http://"/><image/></svg>\n\n<div><math><image></image></math></div>\n\n![](good.png)\n');
+  write(path.join(docs, 'good.png'), await png(101));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['http:// in README.md']);
+});
+
+test('images in styles that the page may not load are named', async () => {
+  await serverAnswers(await png(102));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    '<style>.b{background:url(a.png)} .c::before{content:url(b.png)} .d{background:url(https://example.com/ok.png)} .e{mask:url(#m)}</style>',
+    '<div class="b"></div><div class="c"></div><div class="d">d</div><div class="e">e</div>',
+    '<div style="background:url(http://intranet/x.png)"></div>', DIAGRAM].join('\n\n'));
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  await expect(warnings()).toHaveText(['a.png in README.md', 'b.png in README.md', 'http://intranet/x.png in README.md']);
+});
+
+test('a loose comment does not move the documents', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n\n<!-- todo\n');
+  write(path.join(docs, 'b.md'), '# B\n\n<div>--></div>\n');
+  write(path.join(docs, 'sub', 'c.md'), '# C\n\n![](pic.png)\n\n![](gone.png)\n');
+  write(path.join(docs, 'sub', 'pic.png'), await png(101));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText([/^gone\.png in sub[\\/]c\.md$/]);
+});
+
+test('fields of a form do not stop the export', async () => {
+  const fields = ['matches', 'removeAttribute', 'getAttribute', 'closest', 'querySelector', 'style'].map((n) => `<input name="${n}" id="${n}">`).join('');
+  write(path.join(docs, 'README.md'), `# Readme\n\n<style>.x{background:url(a.png)}</style>\n\n<form class="x" name="f" style="list-style-image:url(c.png)">${fields}<img src="good.png"></form>\n\n${DIAGRAM}`);
+  write(path.join(docs, 'good.png'), await png(101));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['a.png in README.md', 'c.png in README.md']);
+});
+
+test('#45 AC1: an image in any label of a diagram is in the PDF with room around it', async () => {
+  const image = (width: number) => `<img src='${width}.png'>`;
+  const diagrams = [
+    `graph TD\n  A -->|"${image(101)}"| B\n  subgraph S["${image(102)}"]\n    C --> D\n  end`,
+    `graph TD\n  A["<img loading='lazy' data-export-image='7' src='103.png'>"] --> B`,
+    `erDiagram\n  A["${image(104)}"] { string n }`,
+    `block-beta\n  a["${image(105)}"] b`,
+    `classDiagram\n  class A["${image(106)}"]`,
+    `stateDiagram-v2\n  s1: ${image(107)}\n  [*] --> s1`,
+    `graph TD\n  A -->|"<img src='gone.png'>"| B["<img data-export-image='x'>"]`,
+  ];
+  for (let width = 101; width <= 107; width++) write(path.join(docs, `${width}.png`), await png(width));
+  write(path.join(docs, 'README.md'), `# Readme\n\n${diagrams.map((diagram) => `\`\`\`mermaid\n${diagram}\n\`\`\``).join('\n\n')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  // Chromium leaves an image that is cut off completely out of the PDF
+  expect(widthsInPdf()).toEqual([101, 102, 103, 104, 105, 106, 107]);
+  await expect(warnings()).toHaveText(['gone.png in README.md', 'An image in a diagram in README.md']);
+});
+
+test('#45 AC3: a file in a style is found and named, however it is used', async () => {
+  const good = fileUrl(write(path.join(docs, 'good.png'), await png(101)));
+  const damaged = fileUrl(write(path.join(docs, 'damaged.png'), 'this is no image'));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    `<style>:root{--c:red} .a{width:150px;height:40px;background:var(--c) url("${good}")} .other{background:url("${damaged}")} .x{--x:"${'url(file:'.repeat(20000)}"}</style>`,
+    '<div class="a"></div>'].join('\n\n'));
+  write(path.join(docs, 'sub', 'page.md'), `# Page\n\n<div class="other"></div>\n\n![](../damaged.png)\n\n<div style="background-image:${Array(800).fill(`url('${good}')`).join()}"></div>\n`);
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText([/^(\.\.\/)?damaged\.png in sub[\\/]page\.md$/, /^damaged\.png in sub[\\/]page\.md$/]);
+});
+
+test('#45: names in a page without a file do not stop its export', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  const result = await page.evaluate(() => (window as unknown as {
+    exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean; job?: { warnings?: unknown } }> };
+  }).exportApi.exportToPdf({ htmlContent: '<h1 id="exportImages">Export images</h1><img src="gone.png">' }));
+  expect(result.job?.warnings).toEqual([{ kind: 'image', name: 'gone.png' }]);
+});
+
+test('#45: what a document writes itself does not hide a missing image or change its text', async () => {
+  const good = fileUrl(write(path.join(docs, 'good.png'), await png(101)));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    diagramWith("<img src='good.png'>", "x <img data-export-image='0' src='gone.png'>"),
+    `<style>.a::before{content:"url(${good})"}</style>`, '<p class="a"></p>',
+    '<div style="background:url(blob:https://example.com/1)"></div>'].join('\n\n'));
+  write(path.join(docs, 'sub', 'page.md'), '# Page\n\n<img data-export-image="0">\n');
+  await electronApp.evaluate(({ app }) => {
+    app.on('browser-window-created', (_event, window) => {
+      const { printToPDF } = window.webContents;
+      window.webContents.printToPDF = async (options) => {
+        (globalThis as unknown as { text?: unknown }).text = await window.webContents.mainFrame.executeJavaScript(
+          "getComputedStyle(document.querySelector('.a'), '::before').content");
+        return printToPDF.call(window.webContents, options);
+      };
+    });
+  });
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['gone.png in README.md', 'blob:https://example.com/1 in README.md']);
+  expect(await electronApp.evaluate(() => (globalThis as unknown as { text: string }).text)).toBe(`"url(${good})"`);
 });
