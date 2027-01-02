@@ -133,8 +133,8 @@ const FIND_IN_DOCUMENTS = `
  * Has to run in the page before Mermaid draws. Mermaid measures most labels when their images have
  * loaded or failed, so a local image in a label has to wait for its file: until `showImageScript`
  * gives it an address, it has none and says that it is not complete. Mermaid then puts a copy of
- * the drawing in the page without the addresses it does not know. The mark on an image says which
- * one it was.
+ * the drawing in the page without the addresses it does not know. The mark on an image, which no
+ * document can know, says which one it was.
  *
  * Mermaid does not wait for images in some labels, such as those of arrows, and then cuts them off.
  * `redrawDiagrams` draws such a diagram again with the sizes that are known by then.
@@ -143,31 +143,35 @@ export const HOLD_DIAGRAM_IMAGES_SCRIPT = `
   window.exportImages = [];
   const diagrams = new Map([...document.querySelectorAll('pre.mermaid')].map((diagram) => [diagram, diagram.innerHTML]));
   const known = new Map();
+  const markStart = Math.random().toString(36).slice(2) + ':';
+  window.exportHeldImage = (image) => {
+    const mark = image.getAttribute('data-export-image') || '';
+    return mark.startsWith(markStart) ? window.exportImages[mark.slice(markStart.length)] : undefined;
+  };
 
   const holdImages = (diagram) => {
     for (const image of diagram.querySelectorAll('img')) {
       image.loading = 'eager'; // Mermaid waits for it, also when it is not in view
       const src = (image.getAttribute('src') || '').trim();
-      let mark = image.getAttribute('data-export-image');
-      if (mark !== null && window.exportImages[mark]?.diagram !== diagram) {
-        image.removeAttribute('data-export-image'); // Written by the document
-        mark = null;
-      }
+      const held = window.exportHeldImage(image);
       const before = known.get(diagram)?.get(src);
-      if (!src && mark !== null) {
-        window.exportImages[mark].addCopy(image);
-      } else if (before && mark === null) {
+      if (held) {
+        if (!src) held.addCopy(image);
+      } else if (before) {
         image.setAttribute('data-export-image', before.mark);
         image.src = before.address;
         if (before.width) {
           image.style.aspectRatio = before.width + '/' + before.height;
-          if (!['width', 'height'].some((side) => image.hasAttribute(side) || image.style[side])) image.style.width = before.width + 'px';
+          // Not wider than Mermaid lets a text be, or the rest of the diagram becomes too small to read
+          if (!['width', 'height'].some((side) => image.hasAttribute(side) || image.style[side])) {
+            image.style.width = Math.min(before.width, 200) + 'px';
+          }
           // The export keeps images within the element around them, which here gets its size from the image
           image.style.maxWidth ||= 'none';
         }
-      } else if (src && mark === null && !/^(data|https?|blob):/i.test(src)) {
+      } else if (src && !/^(data|https?|blob):/i.test(src)) {
         const copies = [image];
-        image.setAttribute('data-export-image', window.exportImages.length);
+        image.setAttribute('data-export-image', markStart + window.exportImages.length);
         image.removeAttribute('src');
         Object.defineProperty(image, 'complete', { value: false, configurable: true });
         const entry = {
@@ -203,7 +207,7 @@ export const HOLD_DIAGRAM_IMAGES_SCRIPT = `
   } });
 
   window.redrawDiagrams = async () => {
-    const imagesOf = (diagram) => [...diagram.querySelectorAll('img[data-export-image]')];
+    const imagesOf = (diagram) => [...diagram.querySelectorAll('img')].filter(window.exportHeldImage);
     const held = new Set(window.exportImages.map((image) => image.diagram));
     for (const diagram of diagrams.keys()) {
       if (!held.has(diagram)) continue;
@@ -212,16 +216,15 @@ export const HOLD_DIAGRAM_IMAGES_SCRIPT = `
       }
       const isCutOff = imagesOf(diagram).some((image) => {
         if (image.naturalWidth === 0) return false;
-        if (!window.exportImages[image.getAttribute('data-export-image')].isWaitedFor) return true;
+        if (!window.exportHeldImage(image).isWaitedFor) return true;
         const room = image.closest('foreignObject')?.getBoundingClientRect();
         const size = image.getBoundingClientRect();
         return room && (size.width > room.width + 1 || size.height > room.height + 1);
       });
       if (!isCutOff) continue;
       known.set(diagram, new Map(imagesOf(diagram).map((image) => {
-        const mark = image.getAttribute('data-export-image');
-        const { src, shown } = window.exportImages[mark];
-        return [src, { mark, address: shown, width: image.naturalWidth, height: image.naturalHeight }];
+        const { src, shown } = window.exportHeldImage(image);
+        return [src, { mark: image.getAttribute('data-export-image'), address: shown, width: image.naturalWidth, height: image.naturalHeight }];
       })));
       const drawing = [...diagram.childNodes];
       try {
@@ -233,6 +236,16 @@ export const HOLD_DIAGRAM_IMAGES_SCRIPT = `
       }
     }
   };`;
+
+/**
+ * The addresses in a style. A text that only looks like an address is found as a whole, and has no
+ * groups. The text between quotes is not matched one character at a time, which fails for megabytes.
+ */
+const STYLE_URLS = new RegExp(
+  String.raw`url\(\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|([^\s"'()]+))\s*\)`
+  + String.raw`|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'`,
+  'gi'
+);
 
 /**
  * Runs in the page, and adds the images of its documents to the list. The sections of the
@@ -267,11 +280,12 @@ export const listImagesScript = (sectionMark: string) => `(() => {${REMOVE_NAMES
   }
 
   // Styles as they are written, so that their order stays as it is. A relative address in them has no file.
-  const URLS = /url\\(\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'((?:[^'\\\\]|\\\\.)*)'|([^\\s"'()]+))\\s*\\)/gi;
+  const URLS = ${STYLE_URLS};
   const addStyle = (style, document) => {
+    if (!/file:/i.test(style.cssText)) return;
     const files = new Set([...style.cssText.matchAll(URLS)]
       .map((match) => match[1] ?? match[2] ?? match[3])
-      .filter((src) => /^(md)?file:/i.test(src)));
+      .filter((src) => /^(md)?file:/i.test(src ?? '')));
     for (const src of files) {
       window.exportImages.push({ src, document, show: (address) => {
         // A style can be for print only, and printing does not wait for images
@@ -349,7 +363,7 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
     return (own.length > 0 ? own : files.slice(0, 1)).map(({ src }) => src);
   };
   const sourceOf = (element) => window.exportSources.get(element)
-    ?? window.exportImages[element.getAttribute('data-export-image') ?? -1]?.src;
+    ?? window.exportHeldImage?.(element)?.src;
   // A complete address of a file in a style or a drawing is long, and only its name helps
   const addMissing = (address, document) => {
     missing.push({ kind: 'image', src: /^(md)?file:/i.test(address) ? address.split('/').pop() : address, document });
@@ -403,10 +417,11 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   for (const { image, src, alt, document, isCopy } of images) {
     if (image.complete && image.naturalWidth > 0) continue;
     if (!isCopy) missing.push({ kind: 'image', src, alt, document });
-    else (src.startsWith('blob:') ? namesOf(src, document) : [src]).forEach((name) => addMissing(name, document));
+    else [namesOf(src, document), [src]].find((names) => names.length > 0).forEach((name) => addMissing(name, document));
   }
   // Mermaid takes the address from an image when it does not trust it
-  findInDocuments('pre.mermaid img:not([src]):not([srcset]):not([data-export-image])').forEach(({ element, document }) => {
+  findInDocuments('pre.mermaid img:not([src]):not([srcset])').forEach(({ element, document }) => {
+    if (sourceOf(element)) return;
     missing.push({ kind: 'image', src: element.alt || 'An image in a diagram', document });
   });
   if (!isLoaded() && images.every(({ image }) => image.complete)) {

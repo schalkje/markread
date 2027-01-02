@@ -642,3 +642,27 @@ test('#45: names in a page without a file do not stop its export', async () => {
   }).exportApi.exportToPdf({ htmlContent: '<h1 id="exportImages">Export images</h1><img src="gone.png">' }));
   expect(result.job?.warnings).toEqual([{ kind: 'image', name: 'gone.png' }]);
 });
+
+test('#45: what a document writes itself does not hide a missing image or change its text', async () => {
+  const good = fileUrl(write(path.join(docs, 'good.png'), await png(101)));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    diagramWith("<img src='good.png'>", "x <img data-export-image='0' src='gone.png'>"),
+    `<style>.a::before{content:"url(${good})"}</style>`, '<p class="a"></p>',
+    '<div style="background:url(blob:https://example.com/1)"></div>'].join('\n\n'));
+  write(path.join(docs, 'sub', 'page.md'), '# Page\n\n<img data-export-image="0">\n');
+  await electronApp.evaluate(({ app }) => {
+    app.on('browser-window-created', (_event, window) => {
+      const { printToPDF } = window.webContents;
+      window.webContents.printToPDF = async (options) => {
+        (globalThis as unknown as { text?: unknown }).text = await window.webContents.mainFrame.executeJavaScript(
+          "getComputedStyle(document.querySelector('.a'), '::before').content");
+        return printToPDF.call(window.webContents, options);
+      };
+    });
+  });
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText(['gone.png in README.md', 'blob:https://example.com/1 in README.md']);
+  expect(await electronApp.evaluate(() => (globalThis as unknown as { text: string }).text)).toBe(`"url(${good})"`);
+});
