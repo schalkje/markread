@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Split screen and multiple windows
 
 ### Fixed
+- Files and folders whose names differ only in upper and lower case, as a WSL share can have, each get their own tab and text. MarkRead treated them as one.
 - Saving an image with a very long address proposes a shorter name, and the links in the tab of a drawing always fit the picture that is shown.
 
 ## [0.10.2] - 2027-01-02
