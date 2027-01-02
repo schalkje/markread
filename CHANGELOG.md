@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+## [0.10.2] - 2027-01-02
+
+### Security
+- A malicious document could find out part of what is in a file on your computer while you exported it to PDF, and send that to a website. It had to know where the file is, and guess what is in it. This no longer works.
+
 ### Fixed
 - A folder that could not be loaded completely, but of which you had opened a document, stays selected in the sidebar. The sidebar could show no folder at all.
 - **Failed to Render Markdown** goes away when you open another document, or when the document is corrected on disk. **Retry** draws the document again; it gave an empty page.
