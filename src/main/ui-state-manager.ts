@@ -102,6 +102,7 @@ export async function saveUIState(state: Partial<UIState>): Promise<void> {
 
         resolve();
       } catch (error) {
+        unsavedState = { ...changes, ...unsavedState }; // For the next attempt
         reject(error);
       }
     }, SAVE_DEBOUNCE_MS);

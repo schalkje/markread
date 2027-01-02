@@ -58,6 +58,8 @@ test.beforeEach(async () => {
   fs.writeFileSync(path.join(folder, 'README.md'), sections('Readme'));
   fs.writeFileSync(path.join(folder, 'other.md'), sections('Other'));
   fs.writeFileSync(path.join(folder, 'short.md'), '# Short\n\nOne heading.\n');
+  fs.writeFileSync(path.join(folder, 'notes.md'), `Notes\n\n${`${'Some words to read. '.repeat(40)}\n\n`.repeat(60)}`);
+  fs.writeFileSync(path.join(folder, 'long.md'), sections('Long').repeat(6));
   fs.writeFileSync(path.join(folder, 'gone.md'), sections('Gone'));
   fs.writeFileSync(path.join(folder, 'diagram.md'), '# Diagram\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n## More\n');
   await start();
@@ -196,4 +198,31 @@ test('AC5: the outline stays while documents change, and does not take the focus
   await expect(outline()).toBeVisible();
   await page.waitForTimeout(200);
   await expect(page.locator('.outline-panel__filter-input')).not.toBeFocused();
+});
+
+test('AC5: a tab keeps its reading position when the outline comes and goes', async () => {
+  const position = () => shown().evaluate((element) => Math.round(element.scrollTop));
+  const show = async (name: string, top?: number) => {
+    await page.locator('.tab', { hasText: name }).click();
+    await expect(outline()).toHaveCount(name === 'long' ? 1 : 0);
+    await page.waitForTimeout(1500); // The page is drawn and its position restored
+    if (top === undefined) return;
+    await shown().evaluate((element, top) => { element.scrollTop = top; }, top);
+    await page.waitForTimeout(300);
+  };
+  await button().click();
+  for (const name of ['notes', 'long']) {
+    await page.evaluate((filePath) => {
+      window.dispatchEvent(new CustomEvent('open-file-in-new-tab', { detail: { filePath } }));
+    }, path.join(folder, `${name}.md`));
+    await expect(page.locator('.tab', { hasText: name })).toHaveCount(1);
+  }
+  await show('notes', 3000);
+  await show('long', 1500);
+  await show('notes');
+  expect(await position()).toBe(3000);
+  await show('long');
+  expect(await position()).toBe(1500);
+  await show('notes');
+  expect(await position()).toBe(3000);
 });

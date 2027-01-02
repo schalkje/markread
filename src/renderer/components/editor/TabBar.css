@@ -274,6 +274,10 @@
   color: var(--accent-color, #0969da);
 }
 
+[data-theme='dark'] .tab-bar__outline[aria-pressed='true'] {
+  color: #ffffff;
+}
+
 .tab-bar__outline[aria-disabled='true'] {
   background: transparent;
   cursor: default;
