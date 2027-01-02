@@ -430,7 +430,7 @@ export namespace UIStateOperations {
   }
 
   export interface SaveUIStateRequest {
-    uiState: any; // Partial<UIState> - includes globalZoomLevel
+    uiState: any; // Partial<UIState>
   }
 
   export interface SaveUIStateResponse {
