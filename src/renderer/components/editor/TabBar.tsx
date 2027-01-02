@@ -22,6 +22,7 @@ import { getItemPaths } from '@shared/utils/file-paths';
 import { TabContextMenu } from './TabContextMenu';
 import type { Tab } from '@shared/types/entities';
 import './TabBar.css';
+import type { OutlineVisibility } from '../../hooks/useOutlineVisibility';
 
 export interface TabBarProps {
   /** Callback when a tab is clicked */
@@ -32,12 +33,14 @@ export interface TabBarProps {
   onHomeClick?: () => void;
   /** Whether the home view is currently active */
   isHomeActive?: boolean;
+  /** Whether the outline shows, for its button (issue #81) */
+  outline: OutlineVisibility;
 }
 
 /**
  * T060, T063a-T063f, T063m: Enhanced TabBar component
  */
-export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeClick, isHomeActive }) => {
+export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeClick, isHomeActive, outline }) => {
   const tabs = useTabsStore((state) => state.getAllTabs());
   const activeTabId = useTabsStore((state) => state.activeTabId);
   const setActiveTab = useTabsStore((state) => state.setActiveTab);
@@ -390,6 +393,21 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
           <span>{tabCount} tabs open</span>
         </div>
       )}
+
+      {/* Stays clickable when there is no outline: the click says why */}
+      <button
+        type="button"
+        className="tab-bar__outline"
+        onClick={() => window.dispatchEvent(new CustomEvent('toggle-toc'))}
+        aria-label="Outline"
+        aria-pressed={outline.isVisible}
+        aria-disabled={!!outline.unavailableReason}
+        title={outline.unavailableReason ?? `${outline.isVisible ? 'Hide' : 'Show'} outline (Ctrl+Alt+O)`}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <path d="M2 3.5h.01M5 3.5h9M4.5 8h.01M7.5 8H14M4.5 12.5h.01M7.5 12.5H14" />
+        </svg>
+      </button>
 
       {/* T063c: Context menu */}
       {contextMenu && (

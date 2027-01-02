@@ -27,6 +27,8 @@ export interface OutlineDocument {
 interface OutlineState extends OutlineDocument {
   /** Bumped on every publish, including in-place re-renders with unchanged headings */
   documentVersion: number;
+  /** An error screen shows in place of the document */
+  hasError: boolean;
 
   // Persisted (UIState)
   showOutline: boolean;
@@ -37,7 +39,7 @@ interface OutlineState extends OutlineDocument {
   sidebarOutlineHeight: number;
   filter: string;
   collapsedByTab: Map<string, Set<string>>;
-  /** Incremented to ask the panel to focus its filter box */
+  /** Incremented to ask the panel to focus its filter box; 0 once it did */
   focusFilterRequest: number;
   isInitialized: boolean;
 
@@ -57,6 +59,7 @@ interface OutlineState extends OutlineDocument {
   // Filter / focus
   setFilter: (filter: string) => void;
   requestFocusFilter: () => void;
+  clearFocusRequest: () => void;
 
   // Collapse state (per tab, for the session)
   isCollapsed: (tabId: string, headingId: string) => boolean;
@@ -90,6 +93,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   scrollContainer: null,
   filePath: null,
   documentVersion: 0,
+  hasError: false,
 
   showOutline: false,
   outlineWidth: OUTLINE_DEFAULT_WIDTH,
@@ -141,7 +145,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   initialize: async () => {
     if (get().isInitialized) return;
     try {
-      const uiState = await window.electronAPI?.uiState?.load();
+      const uiState = (await window.electronAPI?.uiState?.load())?.uiState;
       set({
         showOutline: typeof uiState?.showOutline === 'boolean' ? uiState.showOutline : get().showOutline,
         outlineWidth: typeof uiState?.outlineWidth === 'number' ? clampOutlineWidth(uiState.outlineWidth) : get().outlineWidth,
@@ -192,6 +196,10 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
 
   requestFocusFilter: () => {
     set((state) => ({ focusFilterRequest: state.focusFilterRequest + 1 }));
+  },
+
+  clearFocusRequest: () => {
+    set({ focusFilterRequest: 0 });
   },
 
   isCollapsed: (tabId, headingId) => {

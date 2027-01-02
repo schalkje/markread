@@ -47,6 +47,7 @@ import {
 } from '../services/keyboard-handler';
 import { OutlinePanel } from './outline/OutlinePanel'; // Issue #25: outline side panel
 import { useOutlineStore, OUTLINE_STACKED_MIN_HEIGHT } from '../stores/outline'; // Issue #25
+import { useOutlineVisibility, type OutlineVisibility } from '../hooks/useOutlineVisibility';
 import { ShortcutsReference } from './help/ShortcutsReference';
 import { About } from './help/About';
 import { SettingsWindow } from './settings/SettingsWindow';
@@ -134,8 +135,8 @@ const AppLayout: React.FC = () => {
   const [showHome, setShowHome] = useState(false);
 
   // Issue #25: outline panel visibility (persisted) and docking side (setting)
-  const showOutline = useOutlineStore((state) => state.showOutline);
   const outlinePosition = useSettingsStore((state) => state.settings.appearance.outlinePosition ?? 'right');
+  const outlineRef = useRef<OutlineVisibility | null>(null); // For the shortcuts, which are registered once
 
   // Toast notification state
   type ToastMessage = { message: string; type: 'info' | 'warning' | 'error' | 'success' };
@@ -755,14 +756,20 @@ const AppLayout: React.FC = () => {
     useSettingsStore.getState().loadSettings();
 
     // A left-docked outline lives inside the sidebar, so showing it must also reveal the sidebar
-    const showOutlinePanel = () => {
+    const showOutlinePanel = (): boolean => {
+      const reason = outlineRef.current?.unavailableReason;
+      if (reason) {
+        setToast({ message: reason, type: 'info' });
+        return false;
+      }
       useOutlineStore.getState().setShowOutline(true);
       if ((useSettingsStore.getState().settings.appearance.outlinePosition ?? 'right') === 'left') {
         setShowSidebar(true);
       }
+      return true;
     };
     const handleToggleOutline = () => {
-      if (useOutlineStore.getState().showOutline) {
+      if (outlineRef.current?.isVisible) {
         useOutlineStore.getState().setShowOutline(false);
       } else {
         showOutlinePanel();
@@ -771,8 +778,7 @@ const AppLayout: React.FC = () => {
     const handleFocusOutlineFilter = () => {
       // Same gate as the command (hasActiveTab) and the View menu item
       if (!useTabsStore.getState().activeTabId) return;
-      showOutlinePanel();
-      useOutlineStore.getState().requestFocusFilter();
+      if (showOutlinePanel()) useOutlineStore.getState().requestFocusFilter();
     };
     const handleToggleOutlinePosition = () => {
       const { settings, updateAppearance, saveSettings } = useSettingsStore.getState();
@@ -813,7 +819,7 @@ const AppLayout: React.FC = () => {
       window.removeEventListener('navigate-to-history', handleNavigateToHistoryForOutline);
       unregisterOutlineShortcuts();
     };
-  }, []);
+  }, [setToast]);
 
   // Issue #25: forget per-tab outline collapse state once a tab is closed
   useEffect(() => {
@@ -3584,6 +3590,11 @@ const AppLayout: React.FC = () => {
   const hasFolders = folders.length > 0;
   const hasContent = hasTabs || hasFolders;
 
+  // Issue #81: whether the outline shows
+  const isDocumentShown = !showHome && !!currentFile && !currentFile.startsWith('diagram://');
+  const outline = useOutlineVisibility(isDocumentShown ? currentFile : null, showSidebar);
+  outlineRef.current = outline;
+
   // Get content from cache for current file (prevents stale content from being passed to MarkdownViewer)
   const contentForCurrentFile = currentFile ? (contentCacheRef.current.get(currentFile) ?? currentContent) : currentContent;
 
@@ -4024,7 +4035,7 @@ const AppLayout: React.FC = () => {
             })()}
           </div>
           {/* Issue #25: outline stacked under the file tree when docked left (hidden with the sidebar) */}
-          {showOutline && outlinePosition === 'left' && (
+          {outline.isVisible && outlinePosition === 'left' && (
             <>
               <div
                 className="sidebar-outline-divider"
@@ -4084,9 +4095,11 @@ const AppLayout: React.FC = () => {
               setActiveTab(null);
             }}
             isHomeActive={showHome}
+            outline={outline}
           />
         )}
 
+        <div className="main-content__row">
         <div className="editor-area">
           {showHome || !currentFile ? (
             <Home
@@ -4538,16 +4551,17 @@ const AppLayout: React.FC = () => {
             />
           )}
         </div>
-        </div>
 
-        {/* Issue #25: outline panel docked right of the content area (independent of the sidebar) */}
-        {showOutline && outlinePosition === 'right' && hasContent && (
+        {/* Issue #25: outline panel docked right of the document, below the tab bar so that its button stays in place */}
+        {outline.isVisible && outlinePosition === 'right' && (
           <OutlinePanel
             variant="right"
             tabId={activeTabId}
             onClose={() => useOutlineStore.getState().setShowOutline(false)}
           />
         )}
+        </div>
+        </div>
       </div>
 
       {/* Toast notification */}

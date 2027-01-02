@@ -913,6 +913,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     applyPendingFragment(bufferElement);
   }, [pendingFragment, isTransitioning, activeBuffer, filePath]);
 
+  // Issue #81: an error screen has no outline
+  const hasError = !!(error || renderError);
+  React.useLayoutEffect(() => {
+    useOutlineStore.setState({ hasError });
+    return () => useOutlineStore.setState({ hasError: false });
+  }, [hasError]);
+
   // Issue #25: Home screen / diagram tabs unmount the viewer - clear the outline
   useEffect(() => {
     return () => {
@@ -1000,9 +1007,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       clientWidth: element.clientWidth,
     });
 
+    // Until the new page is drawn, this is the page before it. It scrolls when the outline comes
+    // or goes, and that is not a position in the new page (issue #81).
+    if (bufferFilePathRef.current[activeBuffer] !== (filePath || null)) return;
+
     // Notify parent
     onScrollChange?.(scrollTop, scrollLeft);
-  }, [onScrollChange, activeBuffer]);
+  }, [onScrollChange, activeBuffer, filePath]);
 
   // Issue #29: the buffer that just became visible was scrolled while hidden (history restore,
   // fresh-navigation reset, deep-link alignment) - publish its position once so the tab and its
