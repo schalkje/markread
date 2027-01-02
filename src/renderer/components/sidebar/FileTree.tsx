@@ -14,6 +14,7 @@ import { useFoldersStore } from '../../stores/folders';
 import { useSettingsStore } from '../../stores/settings';
 import type { TreeNode } from '../../../shared/types/repository';
 import { findRevealTarget } from '../../../shared/utils/reveal-path';
+import { learnDifferentFiles } from '../../services/different-files';
 import { getItemPaths } from '@shared/utils/file-paths';
 import { FileTreeContextMenu } from './FileTreeContextMenu';
 import './FileTree.css';
@@ -225,6 +226,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
   const [loadedFolderId, setLoadedFolderId] = useState<string | null>(null);
   const [scrollTarget, setScrollTarget] = useState<{ path: string } | null>(null);
   const handledRevealIdRef = useRef<number | null>(null);
+  const shownFolderIdRef = useRef(folderId);
+  shownFolderIdRef.current = folderId;
   const treeRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<{
     type: 'file' | 'folder';
@@ -484,24 +487,34 @@ export const FileTree: React.FC<FileTreeProps> = ({
     handledRevealIdRef.current = revealRequest.id;
     onRevealHandled?.(revealRequest.id);
 
-    const target = findRevealTarget(treeData, revealRequest.filePath);
-    if (!target) {
-      console.warn('[FileTree] File to reveal is not in the tree:', revealRequest.filePath);
-      return;
-    }
+    const { id, filePath } = revealRequest;
+    const reveal = async () => {
+      let target = findRevealTarget(treeData, filePath);
+      if (target && target.path !== filePath) {
+        // It can be another file, whose name differs only in case (issue #42)
+        await learnDifferentFiles(filePath, [target.path]);
+        target = findRevealTarget(treeData, filePath);
+        if (handledRevealIdRef.current !== id || shownFolderIdRef.current !== folderId) return;
+      }
+      if (!target) {
+        console.warn('[FileTree] File to reveal is not in the tree:', filePath);
+        return;
+      }
 
-    // Start from the stored state of this folder: right after a folder switch, the
-    // local state can still be that of the previous folder
-    const stored = useFoldersStore.getState().folders.find((f) => f.id === folderId)?.fileTreeState;
-    const newExpandedDirs = new Set(stored?.expandedDirectories ?? []);
-    target.parents.forEach((dir) => newExpandedDirs.add(dir));
-    setExpandedDirs(newExpandedDirs);
-    setSelectedPath(target.path);
-    setScrollTarget({ path: target.path });
-    updateFileTreeState(folderId, {
-      expandedDirectories: newExpandedDirs,
-      selectedPath: target.path,
-    });
+      // Start from the stored state of this folder: right after a folder switch, the
+      // local state can still be that of the previous folder
+      const stored = useFoldersStore.getState().folders.find((f) => f.id === folderId)?.fileTreeState;
+      const newExpandedDirs = new Set(stored?.expandedDirectories ?? []);
+      target.parents.forEach((dir) => newExpandedDirs.add(dir));
+      setExpandedDirs(newExpandedDirs);
+      setSelectedPath(target.path);
+      setScrollTarget({ path: target.path });
+      updateFileTreeState(folderId, {
+        expandedDirectories: newExpandedDirs,
+        selectedPath: target.path,
+      });
+    };
+    void reveal();
   }, [revealRequest, folderId, loadedFolderId, treeData, onRevealHandled, updateFileTreeState]);
 
   // Scroll to the revealed file once its row is rendered. Rows are compared by path:

@@ -149,15 +149,19 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
 
   const handleContextMenuRevealInSidebar = async (tabId: string) => {
     setContextMenu(null);
-    const tab = tabs.find(t => t.id === tabId);
+    const filePath = tabs.find(t => t.id === tabId)?.filePath;
+    if (filePath) await learnDifferentFiles(filePath);
+    // The tab can be closed or moved in the meantime
+    const openTabs = useTabsStore.getState().getAllTabs();
+    const { folders } = useFoldersStore.getState();
+    const tab = openTabs.find(t => t.id === tabId);
     if (tab && tab.filePath) {
-      await learnDifferentFiles(tab.filePath);
       // Reveal the file in the open folder that holds it, which is not always the folder
       // of the tab (issue #37). Without one, only the tab is activated.
       const folderId = tab.folderId ? findRevealFolderId(folders, tab.folderId, tab.filePath) : null;
       let revealTabId = tabId;
       if (folderId && folderId !== tab.folderId) {
-        const tabInFolder = tabs.find((t) => t.folderId === folderId && isSameFilePath(t.filePath, tab.filePath));
+        const tabInFolder = openTabs.find((t) => t.folderId === folderId && isSameFilePath(t.filePath, tab.filePath));
         if (tabInFolder) {
           revealTabId = tabInFolder.id;
         } else {

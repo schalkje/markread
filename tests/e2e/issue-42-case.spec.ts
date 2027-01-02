@@ -85,6 +85,32 @@ test('AC1: a file whose name differs only in case gets its own tab and text', as
   await expect(heading()).toHaveText('Mixed');
 });
 
+test('AC1: a file that was renamed on disk is not the one that is open', async () => {
+  const folder = caseSensitiveFolder(path.join(root, 'docs'));
+  const upper = write(path.join(folder, 'README.md'), '# Upper\n');
+  await open('Open File', upper);
+  await expect(heading()).toHaveText('Upper');
+  fs.rmSync(upper);
+  await open('Open File', write(path.join(folder, 'Readme.md'), '# Mixed\n'));
+  await expect(heading()).toHaveText('Mixed');
+  await expect(tabs()).toHaveCount(2);
+});
+
+test('AC1: Reveal in Sidebar does not show another file for one that the tree leaves out', async () => {
+  const folder = caseSensitiveFolder(path.join(root, 'work'));
+  write(path.join(folder, 'README.md'), '# Start\n\n[Left out](node_modules/a.md)\n');
+  write(path.join(folder, 'node_modules', 'a.md'), '# Left out\n');
+  const other = write(path.join(folder, 'Node_modules', 'a.md'), '# Other\n');
+  await open('Open Folder', folder);
+  await page.locator('.markdown-viewer__buffer--active').getByText('Left out').click();
+  await expect(heading()).toHaveText('Left out');
+  const missing = page.waitForEvent('console', (message) => message.text().includes('File to reveal is not in the tree'));
+  await tabs().first().click({ button: 'right' });
+  await page.getByText('Reveal in Sidebar').click();
+  await missing;
+  await expect(page.locator('.file-tree').getByTitle(other, { exact: true })).toHaveCount(0);
+});
+
 test('AC2: two folders whose names differ only in case are both open', async () => {
   const parent = caseSensitiveFolder(path.join(root, 'work'));
   for (const name of ['Docs', 'docs']) write(path.join(parent, name, 'README.md'), `# In ${name}\n`);

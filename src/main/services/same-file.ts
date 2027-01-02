@@ -4,13 +4,14 @@
  * case-sensitive, a folder can hold both names.
  */
 
-import { readdir } from 'fs/promises';
+import { lstat, readdir } from 'fs/promises';
 import * as path from 'path';
 import { mayOpen } from './network-access';
 
 /**
- * True when a folder on the way holds both names. Comparing the files themselves would follow
- * links, and not every network drive gives a file a number that stays the same.
+ * True when a folder on the way holds both names, or holds one and does not know the other, as
+ * after a rename. Comparing the files themselves would follow links, and not every network drive
+ * gives a file a number that stays the same.
  */
 export async function areDifferentFiles(a: string, b: string): Promise<boolean> {
   const first = path.resolve(a);
@@ -25,7 +26,13 @@ export async function areDifferentFiles(a: string, b: string): Promise<boolean> 
     if (name !== others[index]) {
       if (!await mayOpen(folder)) return false;
       const entries = await readdir(folder).catch((): string[] => []);
-      if (entries.includes(name) && entries.includes(others[index])) return true;
+      const [hasName, hasOther] = [entries.includes(name), entries.includes(others[index])];
+      if (hasName && hasOther) return true;
+      if (hasName !== hasOther) {
+        const isGone = await lstat(path.join(folder, hasName ? others[index] : name))
+          .then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+        if (isGone) return true;
+      }
     }
     folder = path.join(folder, name);
   }

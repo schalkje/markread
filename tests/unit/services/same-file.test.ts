@@ -33,9 +33,24 @@ describe('areDifferentFiles (issue #42)', () => {
     expect(await areDifferentFiles(at('Docs', 'a.md'), at('docs', 'a.md'))).toBe(true);
   });
 
-  it('takes another spelling of a name for the same file', async () => {
-    expect(await areDifferentFiles(at('only.md'), at('ONLY.md'))).toBe(false);
+  it('tells a file apart from one that is no longer there', async () => {
+    expect(await areDifferentFiles(at('only.md'), at('ONLY.md'))).toBe(true);
+    expect(await areDifferentFiles(at('ONLY.md'), at('only.md'))).toBe(true);
+  });
+
+  it('takes the same path for the same file', async () => {
     expect(await areDifferentFiles(at('only.md'), at('only.md'))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('takes another spelling for the same file on an ordinary drive', async () => {
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-plain-'));
+    try {
+      fs.writeFileSync(path.join(plain, 'README.md'), '');
+      expect(await areDifferentFiles(path.join(plain, 'README.md'), path.join(plain, 'readme.MD'))).toBe(false);
+      expect(await areDifferentFiles(path.join(plain, 'README.md'), path.join(plain.toUpperCase(), 'README.md'))).toBe(false);
+    } finally {
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
   });
 
   it('does not touch a folder that may not be opened', async () => {
