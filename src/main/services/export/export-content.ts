@@ -128,28 +128,106 @@ const FIND_IN_DOCUMENTS = `
   };`;
 
 /**
- * Runs in the page, and gives a `PageImage[]`. The page keeps the sections and the images for
- * FIND_MISSING_SCRIPT. The sections of the export have this mark, which no document can know, and their number:
- * their place in the page is not enough, as a loose comment in a document can hide a section.
+ * Has to run in the page before Mermaid draws. Mermaid measures a label when its images have
+ * loaded or failed, so a local image in a label has to wait for its file: until `showImageScript`
+ * gives it an address, it has none and says that it is not complete.
+ */
+export const HOLD_DIAGRAM_IMAGES_SCRIPT = `
+  window.exportImages = [];
+  new MutationObserver(() => {
+    for (const image of document.querySelectorAll('pre.mermaid img[src]:not([data-export-asked])')) {
+      const src = image.getAttribute('src').trim();
+      if (!src || /^(data|https?):/i.test(src)) continue;
+      // Mermaid copies the finished drawing, and keeps this mark
+      image.setAttribute('data-export-asked', '');
+      image.removeAttribute('src');
+      Object.defineProperty(image, 'complete', { value: false, configurable: true });
+      const show = (address) => {
+        delete image.complete;
+        image.src = address ?? src;
+      };
+      window.exportImages.push({ element: image, src, show });
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });`;
+
+/**
+ * Runs in the page, and adds the images of its documents to the list. The sections of the
+ * export have this mark, which no document can know, and their number: their place in the page
+ * is not enough, as a loose comment in a document can hide a section.
  */
 export const listImagesScript = (sectionMark: string) => `(() => {${REMOVE_NAMES_SCRIPT}
   window.exportSections = new Map(
     [...document.querySelectorAll('[data-export-section^="${sectionMark}:"]')]
       .map((section) => [section, Number(section.dataset.exportSection.split(':')[1])])
   );${FIND_IN_DOCUMENTS}
-  window.exportImages = findInDocuments('img')
-    .map(({ element, document }) => ({
-      image: element,
-      src: (element.getAttribute('src') || element.getAttribute('srcset') || '').trim(),
-      document,
-    }))
-    .filter(({ src }) => src);
-  return window.exportImages.map(({ src, document }) => ({ src, document }));
+  // What the page shows instead of an address of a document, to know it by that address again
+  window.exportNames = new Map();
+  window.exportImages ??= [];
+  const add = (element, src, show) => window.exportImages.push({ element, src, show: (data) => data && show(data) });
+
+  for (const { element } of findInDocuments('img')) {
+    const src = (element.getAttribute('src') || element.getAttribute('srcset') || '').trim();
+    if (src) add(element, src, (data) => { element.src = data; });
+  }
+  for (const { element } of findInDocuments('image')) {
+    const src = (element.getAttribute('href') || element.getAttribute('xlink:href') || '').trim();
+    if (src) add(element, src, (data) => element.setAttribute('href', data));
+  }
+
+  // Styles as they are written, so that their order stays as it is. A relative address in them has no file.
+  const addStyle = (element, style) => {
+    for (const property of style) {
+      for (const [whole, , src] of style.getPropertyValue(property).matchAll(/url\\(\\s*(["']?)((?:md)?file:.*?)\\1\\s*\\)/gi)) {
+        add(element, src, (data) => style.setProperty(
+          property,
+          style.getPropertyValue(property).split(whole).join('url("' + data + '")'),
+          style.getPropertyPriority(property)
+        ));
+      }
+    }
+  };
+  const addRules = (element, rules) => {
+    for (const rule of rules) {
+      if (rule.style && !(rule instanceof CSSFontFaceRule)) addStyle(element, rule.style);
+      if (rule.cssRules) addRules(element, rule.cssRules);
+    }
+  };
+  for (const { element } of findInDocuments('style')) if (element.sheet) addRules(element, element.sheet.cssRules);
+  for (const { element } of findInDocuments('[style*="url(" i]')) {
+    // From the prototype, like matches
+    const type = [HTMLElement, SVGElement, MathMLElement].find((each) => element instanceof each);
+    if (type) addStyle(element, Object.getOwnPropertyDescriptor(type.prototype, 'style').get.call(element));
+  }
 })()`;
 
-/** Shows this address in the image with this number in the list */
-export const setImageScript = (index: number, address: string) =>
-  `window.exportImages[${index}].image.src = ${JSON.stringify(address)}; undefined`;
+/**
+ * Runs in the page, and gives a `PageImage[]`: the images in the list from this number on. It
+ * waits a moment for the first one while Mermaid is drawing.
+ */
+export const nextImagesScript = (from: number) => `(async () => {
+  for (let i = 0; i < 20 && window.exportImages.length <= ${from} && window.__mermaidReady === false; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return window.exportImages.slice(${from}).map((image) => {
+    image.document = null;
+    for (const [section, number] of window.exportSections) {
+      if (section.compareDocumentPosition(image.element) & Node.DOCUMENT_POSITION_FOLLOWING) image.document = number;
+    }
+    return { src: image.src, document: image.document };
+  });
+})()`;
+
+/** Shows this address in the image with this number in the list; null when its file cannot be read */
+export const showImageScript = (index: number, address: string | null) => `(() => {
+  const { src, document, show } = window.exportImages[${index}];
+  const address = ${JSON.stringify(address)};
+  if (address) {
+    if (!window.exportNames.has(document)) window.exportNames.set(document, new Map());
+    const names = window.exportNames.get(document);
+    names.set(address, (names.get(address) ?? new Set()).add(src));
+  }
+  show(address);
+})()`;
 
 /** Something that does not show in the page */
 export interface MissingItem {
@@ -167,8 +245,49 @@ export interface MissingItem {
  */
 export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   const isLoaded = () => document.readyState === 'complete';
-  const images = window.exportImages;
+  const namesOf = (address, document) => [...(window.exportNames.get(document)?.get(address) ?? [])];
+  const missing = [];
+  // A complete address of a file in a style or a drawing is long, and only its name helps
+  const addMissing = (address, document) => {
+    missing.push({ kind: 'image', src: /^(md)?file:/i.test(address) ? address.split('/').pop() : address, document });
+  };
+
+  const images = findInDocuments('img')
+    .map(({ element, document }) => ({
+      image: element,
+      src: (element.getAttribute('src') || element.getAttribute('srcset') || '').trim(),
+      alt: element.alt,
+      document,
+    }))
+    .filter(({ src }) => src);
   images.forEach(({ image }) => { image.loading = 'eager'; });
+
+  // Images in styles and drawings. The policy of the page blocks all but data: and https:. Of those
+  // the page does not say whether they loaded, so they are loaded as an image too.
+  const properties = ['backgroundImage', 'borderImageSource', 'listStyleImage', 'maskImage', 'content'];
+  const addressesOf = (element) => {
+    if (matches(element, 'image')) return [(element.getAttribute('href') || element.getAttribute('xlink:href') || '').trim()];
+    return ['', '::before', '::after'].flatMap((part) => {
+      const style = getComputedStyle(element, part);
+      return properties.flatMap((property) =>
+        [...(style[property] || '').matchAll(/url\\("([^"]*)"\\)/g)].map((match) => match[1]));
+    });
+  };
+  const copies = new Map();
+  const hasStyles = [...document.querySelectorAll('style')].some((style) => /url\\(/i.test(style.textContent));
+  findInDocuments(hasStyles ? '*' : '[style*="url(" i], image').forEach(({ element, document }) => {
+    for (const address of addressesOf(element)) {
+      if (!address || address.startsWith('#') || address.startsWith(location.href + '#')) continue;
+      const names = namesOf(address, document);
+      if (/^https:/i.test(address) || names.length > 0) {
+        if (!copies.has(address)) copies.set(address, Object.assign(new Image(), { src: address }));
+        images.push({ image: copies.get(address), src: address, document, isCopy: true });
+      } else if (!/^data:/i.test(address)) {
+        addMissing(address, document);
+      }
+    }
+  });
+
   // The page itself counts too: it is loaded when the images in its styles are
   const countLoading = () => images.filter(({ image }) => !image.complete).length + (isLoaded() ? 0 : 1);
   let loading = countLoading();
@@ -179,33 +298,22 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
     if (left < loading) lastFinished = Date.now();
     loading = left;
   }
-  const missing = images
-    .filter(({ image }) => !image.complete || image.naturalWidth === 0)
-    .map(({ image, src, document }) => ({ kind: 'image', src, alt: image.alt, document }));
+  for (const { image, src, alt, document, isCopy } of images) {
+    if (image.complete && image.naturalWidth > 0) continue;
+    const names = namesOf(src, document);
+    for (const name of names.length > 0 ? names : [src]) {
+      if (isCopy) addMissing(name, document);
+      else missing.push({ kind: 'image', src: name, alt, document });
+    }
+  }
+  // Mermaid takes the address from an image when it does not trust it
+  findInDocuments('pre.mermaid img:not([src]):not([srcset])').forEach(({ element, document }) => {
+    missing.push({ kind: 'image', src: element.alt || 'An image in a diagram', document });
+  });
   if (!isLoaded() && images.every(({ image }) => image.complete)) {
     missing.push({ kind: 'image', src: 'A background image', document: null });
   }
   if (loading > 0) window.stop();
-
-  // Images in styles and drawings that the policy of the page blocks: all but data: and https:
-  const properties = ['backgroundImage', 'borderImageSource', 'listStyleImage', 'maskImage', 'content'];
-  const addressesOf = (element) => {
-    if (matches(element, 'image')) return [element.getAttribute('href') || element.getAttribute('xlink:href') || ''];
-    return ['', '::before', '::after'].flatMap((part) => {
-      const style = getComputedStyle(element, part);
-      return properties.flatMap((property) =>
-        [...(style[property] || '').matchAll(/url\\("([^"]*)"\\)/g)].map((match) => match[1]));
-    });
-  };
-  const hasStyles = [...document.querySelectorAll('style')].some((style) => style.textContent.includes('url('));
-  findInDocuments(hasStyles ? '*' : '[style*="url("], image').forEach(({ element, document }) => {
-    addressesOf(element)
-      .filter((address) => address && !/^(data:|https:|#)/i.test(address) && !address.startsWith(location.href + '#'))
-      .forEach((address) => {
-        const src = address.startsWith('file:') ? address.split('/').pop() : address;
-        missing.push({ kind: 'image', src, document });
-      });
-  });
 
   // The export draws its diagrams in pre.mermaid; a page without a file has those of the viewer
   const counts = new Map();

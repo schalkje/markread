@@ -11,7 +11,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import MarkdownIt from 'markdown-it';
-import { ImageReader, setImageScript, type ImageSource, toWarnings } from '../../../src/main/services/export/export-content';
+import { ImageReader, showImageScript, type ImageSource, toWarnings } from '../../../src/main/services/export/export-content';
 import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
 import { rememberOpened } from '../../../src/main/services/network-access';
 
@@ -118,12 +118,27 @@ describe('ImageReader with a computer in the network that does not answer', () =
   });
 });
 
-describe('setImageScript', () => {
-  it('gives the image exactly this address', () => {
-    const image = { src: '' };
+it('a large file on a computer that answers may take longer', async () => {
+  const reader = new ImageReader(50, async (_file, answered) => {
+    answered?.();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return 'data:';
+  });
+  await rememberOpened('//nas/docs');
+  const from = { documentPath: '//nas/docs/doc.md' };
+  expect(await reader.read('a.png', from)).toBe('data:');
+  expect(await reader.read('b.png', from)).toBe('data:');
+});
+
+describe('showImageScript', () => {
+  it('gives the image exactly this address, and keeps the one it had', () => {
+    const shown: unknown[] = [];
+    const image = { src: 'a.png', document: 1, show: (address: unknown) => shown.push(address) };
+    const window = { exportImages: [null, image], exportNames: new Map() };
     const address = `data:"'\\ </script>`;
-    new Function('window', setImageScript(1, address))({ exportImages: [null, { image }] });
-    expect(image.src).toBe(address);
+    for (const each of [address, null]) new Function('window', showImageScript(1, each))(window);
+    expect(shown).toEqual([address, null]);
+    expect(window.exportNames).toEqual(new Map([[1, new Map([[address, new Set(['a.png'])]])]]));
   });
 });
 

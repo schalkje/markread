@@ -9,7 +9,8 @@ import {
   FIND_MISSING_SCRIPT,
   ImageReader,
   listImagesScript,
-  setImageScript,
+  nextImagesScript,
+  showImageScript,
   toWarnings,
   type ImageSource,
   type MissingItem,
@@ -66,24 +67,36 @@ export function runInPage<T>(window: BrowserWindow, script: string): Promise<T> 
 /**
  * Load the page, and put the files of its images in it, which it may not load itself.
  * The browser says which images there are, so nothing has to read HTML the way it does.
+ * Gives a function that does the same for the images that came in the page since, as Mermaid
+ * may still be drawing, and says whether there were any.
  */
 export async function loadExportPage(
   window: BrowserWindow,
   htmlPath: string,
   sourceOf: (document: number | null) => ImageSource,
   sectionMark = ''
-): Promise<void> {
+): Promise<() => Promise<boolean>> {
   // Not until everything is loaded: an image on a slow site would hold up the export
   await whilePageLives(window, new Promise<void>((resolve, reject) => {
     window.webContents.once('dom-ready', () => resolve());
     window.loadFile(htmlPath).catch(reject);
   }));
-  const images = await runInPage<PageImage[]>(window, listImagesScript(sectionMark));
+  await runInPage(window, listImagesScript(sectionMark));
   const reader = new ImageReader();
-  for (const [index, { src, document }] of images.entries()) {
-    const data = await reader.read(src, sourceOf(document));
-    if (data) await runInPage(window, setImageScript(index, data));
-  }
+  let done = 0;
+  const embedImages = async () => {
+    const before = done;
+    let images: PageImage[];
+    do {
+      images = await runInPage<PageImage[]>(window, nextImagesScript(done));
+      for (const { src, document } of images) {
+        await runInPage(window, showImageScript(done++, await reader.read(src, sourceOf(document))));
+      }
+    } while (images.length > 0);
+    return done > before;
+  };
+  await embedImages();
+  return embedImages;
 }
 
 /** What does not show in the page; `documents` has the path of each section */

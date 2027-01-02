@@ -34,7 +34,7 @@ import {
   createExportExclusionFilter,
   type ExportExclusionFilter,
 } from '../../../shared/utils/export-exclusions';
-import { REMOVE_NAMES_SCRIPT } from './export-content';
+import { HOLD_DIAGRAM_IMAGES_SCRIPT, REMOVE_NAMES_SCRIPT } from './export-content';
 import { createExportWindow, findMissing, loadExportPage, pagePolicy, runInPage, whilePageLives } from './export-window';
 import { getExportLogger } from './ExportLogger';
 import { getExportSettingsStore } from './ExportSettingsStore';
@@ -359,7 +359,7 @@ export class FolderExportService extends EventEmitter {
       pdfWindow = createExportWindow();
 
       // Load from temp file
-      await loadExportPage(pdfWindow, tempHtmlPath, (index) => {
+      const embedImages = await loadExportPage(pdfWindow, tempHtmlPath, (index) => {
         const file = index === null ? undefined : renderedFiles[index];
         return isRepositoryExport || !file ? 'repository' : { documentPath: file.path };
       }, job.id);
@@ -369,7 +369,7 @@ export class FolderExportService extends EventEmitter {
       this.emitProgress(job);
 
       // Wait for content to render
-      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow));
+      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow, embedImages));
       job.warnings = await findMissing(pdfWindow, renderedFiles.map((file) => file.relativePath));
 
       job.progress.percentComplete = 80;
@@ -592,13 +592,13 @@ export class FolderExportService extends EventEmitter {
       // Hidden window for PDF rendering
       pdfWindow = createExportWindow();
 
-      await loadExportPage(pdfWindow, tempHtmlPath, () => ({ documentPath: filePath }), job.id);
+      const embedImages = await loadExportPage(pdfWindow, tempHtmlPath, () => ({ documentPath: filePath }), job.id);
 
       job.progress.percentComplete = 75;
       job.progress.currentStage = 'Rendering diagrams...';
       this.emitProgress(job);
 
-      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow));
+      await whilePageLives(pdfWindow, this.waitForContentReady(pdfWindow, embedImages));
       job.warnings = await findMissing(pdfWindow, [file.relativePath]);
 
       job.progress.percentComplete = 85;
@@ -1998,7 +1998,8 @@ export class FolderExportService extends EventEmitter {
   ${toc}
   ${documentSections.join('\n')}
   ${this.generateBrokenLinksFootnote(files)}
-  <script nonce="${jobId}">${REMOVE_NAMES_SCRIPT}</script>
+  <script nonce="${jobId}">${REMOVE_NAMES_SCRIPT}${HOLD_DIAGRAM_IMAGES_SCRIPT}
+    window.__mermaidReady = false;</script>
   <script nonce="${jobId}" src="markread-mermaid-${jobId}.min.js"></script>
   <script nonce="${jobId}">
     try {
@@ -2025,9 +2026,10 @@ export class FolderExportService extends EventEmitter {
   }
 
   /**
-   * Wait for async content (including mermaid diagrams) to render.
+   * Wait for async content (including mermaid diagrams) to render, and give the diagrams
+   * their images. The time limit starts again when there were images to give.
    */
-  private waitForContentReady(window: BrowserWindow): Promise<void> {
+  private waitForContentReady(window: BrowserWindow, embedImages: () => Promise<boolean>): Promise<void> {
     return new Promise((resolve) => {
       const maxWait = 15000;
       const interval = 200;
@@ -2039,7 +2041,11 @@ export class FolderExportService extends EventEmitter {
           resolve();
           return;
         }
-        runInPage(window, 'window.__mermaidReady === true')
+        embedImages()
+          .then((found) => {
+            if (found) elapsed = 0;
+            return found ? false : runInPage(window, 'window.__mermaidReady === true');
+          })
           .then((ready) => {
             if (ready) {
               // Small additional delay for rendering to settle
