@@ -8,10 +8,11 @@
  * The application gets its own user data folder.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 const BROKEN = '<div class="mermaid-diagram" data-mermaid-code="%"></div>\n';
 const LONG = `# Long\n\n\`\`\`mermaid\ngraph LR\n  A --> B\n\`\`\`\n\n${
@@ -37,24 +38,17 @@ test.beforeEach(async () => {
   write('other.md', '# Other\n\n[To readme](README.md)\n\n```mermaid\ngraph LR\n  A --> B\n```\n');
   write('bad.md', `# Bad\n\n${BROKEN}`);
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog }, chosen) => {
+  await electronApp.evaluate(({ dialog }, chosen) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
-  }, folder)).toPass({ timeout: 10000 });
+  }, folder);
   await page.locator('.folder-opener__button').click();
   await expect(heading()).toHaveText('Readme');
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

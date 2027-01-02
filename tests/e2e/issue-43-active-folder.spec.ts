@@ -8,10 +8,11 @@
  * The application gets its own user data folder. The system dialog and the slow disk are stubs.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 let root: string;
 let electronApp: ElectronApplication;
@@ -27,10 +28,9 @@ async function chooseNext(name: string): Promise<string> {
   fs.mkdirSync(folder);
   fs.writeFileSync(path.join(folder, 'README.md'), `# Readme of ${name}\n`);
   fs.writeFileSync(path.join(folder, 'other.md'), `# Other of ${name}\n`);
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog }, chosen) => {
+  await electronApp.evaluate(({ dialog }, chosen) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
-  }, folder)).toPass({ timeout: 10000 });
+  }, folder);
   return folder;
 }
 
@@ -60,18 +60,12 @@ async function openDocumentAndFail(folder: string): Promise<void> {
 
 test.beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-43-'));
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

@@ -9,10 +9,11 @@
  * installed MarkRead. The folder dialog and the browser are replaced by stubs.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/36');
 const ADDRESS = 'https://example.com/a/page?with=query#part';
@@ -69,20 +70,13 @@ const node = (name: string): Locator => viewer().locator('.mermaid-diagram svg a
 const question = (): Locator => page.getByRole('alertdialog');
 
 async function start(): Promise<void> {
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog, shell }, folder) => {
+  ({ electronApp, page } = await startApp(root));
+  await electronApp.evaluate(({ dialog, shell }, folder) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
     const opened: string[] = [];
     (globalThis as unknown as { opened: string[] }).opened = opened;
     shell.openExternal = async (url) => { opened.push(url); };
-  }, docs)).toPass({ timeout: 10000 });
+  }, docs);
 }
 
 async function openFolder(): Promise<void> {
@@ -137,7 +131,7 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
@@ -369,7 +363,7 @@ test('AC6: "Don\'t ask again" holds after a restart, until the setting is turned
   await node('Web').click();
   await expect.poll(openedInBrowser).toHaveLength(2);
 
-  await electronApp.close();
+  await stopApp(electronApp);
   await start();
   await openFolder();
   await node('Web').click();

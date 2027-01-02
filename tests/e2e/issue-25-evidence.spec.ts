@@ -13,9 +13,10 @@
  *   EVIDENCE_PHASE=after  npx playwright test tests/e2e/issue-25-evidence.spec.ts   (default)
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { startApp, stopApp } from './app';
 
 let electronApp: ElectronApplication;
 let page: Page;
@@ -25,6 +26,8 @@ let originalOutlinePosition: 'left' | 'right' = 'right';
 const PHASE = process.env.EVIDENCE_PHASE === 'before' ? 'before' : 'after';
 const FIXTURE_ROOT = path.join(__dirname, '../fixtures/issue-25');
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/issue-25');
+/** Without EVIDENCE=1 the screenshots in the repository stay as they are (issue #51) */
+const WRITES_EVIDENCE = !!process.env.EVIDENCE;
 
 function writeFixture(relative: string, content: string): void {
   const full = path.join(FIXTURE_ROOT, relative);
@@ -67,6 +70,7 @@ async function openFile(relative: string, readySelector: string): Promise<void> 
 }
 
 async function shot(name: string): Promise<void> {
+  if (!WRITES_EVIDENCE) return;
   await page.screenshot({ path: path.join(EVIDENCE_DIR, `${PHASE}-${name}.png`), fullPage: false });
 }
 
@@ -76,20 +80,14 @@ function toggleOutline(): Promise<void> {
 
 test.beforeAll(async () => {
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
-  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  if (WRITES_EVIDENCE) fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
 
   writeFixture('docs/long.md', buildLongDocument());
   writeFixture('docs/no-headings.md', 'Just a paragraph.\n\nAnother paragraph without any heading.\n');
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js')],
-    timeout: 60000,
-  });
+  ({ electronApp, page } = await startApp(FIXTURE_ROOT));
 
-  page = await electronApp.firstWindow();
   page.on('console', (msg) => consoleLog.push(`[${msg.type()}] ${msg.text().slice(0, 400)}`));
-  await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await page.setViewportSize({ width: 1280, height: 800 });
 
   // Start from the default outline position (right) regardless of what a previous run persisted
   const loaded = await page.evaluate(async () => {
@@ -120,7 +118,7 @@ test.afterAll(async () => {
     } catch {
       // best effort
     }
-    await electronApp.close();
+    await stopApp(electronApp);
   }
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
 });

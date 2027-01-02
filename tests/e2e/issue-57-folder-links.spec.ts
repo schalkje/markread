@@ -5,10 +5,11 @@
  *   npx playwright test tests/e2e/issue-57-folder-links.spec.ts
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 test.skip(process.platform !== 'win32', 'junctions of Windows');
 
@@ -37,11 +38,9 @@ async function expectEvents(folder: string, action: () => void, expected: string
 }
 
 async function open(folder: string): Promise<void> {
-  await expect(async () => {
-    await electronApp.evaluate(({ dialog }, chosen) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
-    }, folder);
-  }).toPass({ timeout: 10000 });
+  await electronApp.evaluate(({ dialog }, chosen) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
+  }, folder);
   await page.locator('.folder-opener__button').click();
   await expect(heading()).toHaveText('Readme');
   await page.evaluate(() => {
@@ -59,19 +58,12 @@ test.beforeEach(async () => {
   write('README.md', '# Readme\n');
   write('sub/a.md', '# A\n');
   write('sub/b.md', '# B\n');
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
 });
 
 test.afterEach(async () => {
-  // Now and then the application does not close: stop it then
-  const stop = setTimeout(() => electronApp?.process().kill(), 5000);
-  await electronApp?.close();
-  clearTimeout(stop);
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
