@@ -62,6 +62,8 @@ export interface ExportAPI {
     src: string;
     pngDataBase64?: string; // An SVG as a picture
   }) => Promise<{ success: boolean; cancelled?: boolean; error?: string }>;
+  // Issue #69: copying gives no error when Windows refuses the clipboard
+  isOnClipboard: (payload: { png: Uint8Array }) => Promise<boolean>;
 
   // Cancel Export
   cancelExport: (jobId: string) => Promise<{ success: boolean; error?: string }>;
@@ -101,6 +103,7 @@ export function exposeExportAPI(): void {
     saveDiagram: (payload) => ipcRenderer.invoke('diagram:save', payload),
     readImage: (payload) => ipcRenderer.invoke('image:read', payload),
     saveImage: (payload) => ipcRenderer.invoke('image:save', payload),
+    isOnClipboard: (payload) => ipcRenderer.invoke('image:isOnClipboard', payload),
     cancelExport: (jobId) => ipcRenderer.invoke('export:cancel', { jobId }),
     getSettings: () => ipcRenderer.invoke('export:settings:get'),
     updateSettings: (settings) => ipcRenderer.invoke('export:settings:update', { settings }),
