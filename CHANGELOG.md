@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+## [0.11.0] - 2027-01-02
+
 ### Added
 - A button at the right end of the tab bar shows and hides the outline.
 
