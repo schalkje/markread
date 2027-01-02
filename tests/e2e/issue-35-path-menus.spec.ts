@@ -9,10 +9,11 @@
  * Explorer would show, so the tests change no clipboard and open no window.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/35');
 const RELATIVE = 'context-menu-copy-relative-path';
@@ -66,22 +67,14 @@ test.beforeEach(async () => {
   page1 = write(path.join(guide, 'page one.md'), '# Page one\n');
   outside = write(path.join(root, 'elsewhere', 'outside.md'), '# Outside\n');
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
-  await page.setViewportSize({ width: 1280, height: 800 });
-  // Now and then Playwright loses its connection to the main process while the application starts
-  await expect(async () => {
-    await electronApp.evaluate(({ dialog, shell }, folder) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
-      const list: string[] = [];
-      (globalThis as unknown as { shown: string[] }).shown = list;
-      shell.showItemInFolder = (p: string) => void list.push(p);
-    }, docs);
-  }).toPass({ timeout: 10000 });
+  await electronApp.evaluate(({ dialog, shell }, folder) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+    const list: string[] = [];
+    (globalThis as unknown as { shown: string[] }).shown = list;
+    shell.showItemInFolder = (p: string) => void list.push(p);
+  }, docs);
   await page.evaluate(() => {
     const list: string[] = [];
     (window as unknown as { copied: string[] }).copied = list;
@@ -93,10 +86,7 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  // Now and then the application does not close: stop it then
-  const stop = setTimeout(() => electronApp?.process().kill(), 5000);
-  await electronApp?.close();
-  clearTimeout(stop);
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

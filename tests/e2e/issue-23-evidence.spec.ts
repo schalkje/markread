@@ -12,15 +12,18 @@
  * Run after `npm run build`:  npx playwright test tests/e2e/issue-23-evidence.spec.ts
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { startApp, stopApp } from './app';
 
 let electronApp: ElectronApplication;
 let page: Page;
 
 const FIXTURE_ROOT = path.join(__dirname, '../fixtures/issue-23');
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/issue-23');
+/** Without EVIDENCE=1 the screenshots in the repository stay as they are (issue #51) */
+const WRITES_EVIDENCE = !!process.env.EVIDENCE;
 
 // 1x1 transparent PNG
 const TINY_PNG = Buffer.from(
@@ -71,12 +74,13 @@ async function goBack(headingText: string): Promise<void> {
 }
 
 async function shot(name: string): Promise<void> {
+  if (!WRITES_EVIDENCE) return;
   await page.screenshot({ path: path.join(EVIDENCE_DIR, name), fullPage: false });
 }
 
 test.beforeAll(async () => {
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
-  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  if (WRITES_EVIDENCE) fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
 
   writeFixture(
     'My Docs/index.md',
@@ -99,20 +103,14 @@ test.beforeAll(async () => {
   writeFixture('My Docs/My Folder/Sub Folder/inner.md', '# Inner\n');
   writeFixture('My Docs/My Folder/tiny image.png', TINY_PNG);
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js')],
-    timeout: 60000,
-  });
+  ({ electronApp, page } = await startApp(FIXTURE_ROOT));
 
-  page = await electronApp.firstWindow();
   page.on('console', (msg) => consoleLog.push(`[${msg.type()}] ${msg.text().slice(0, 300)}`));
-  await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await page.setViewportSize({ width: 1280, height: 800 });
 });
 
 test.afterAll(async () => {
   if (electronApp) {
-    await electronApp.close();
+    await stopApp(electronApp);
   }
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
 });

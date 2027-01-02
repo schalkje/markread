@@ -17,9 +17,10 @@
  *   EVIDENCE_PHASE=after  npx playwright test tests/e2e/issue-29-evidence.spec.ts   (default)
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { startApp, stopApp } from './app';
 
 let electronApp: ElectronApplication;
 let page: Page;
@@ -28,6 +29,8 @@ const consoleLog: string[] = [];
 const PHASE = process.env.EVIDENCE_PHASE === 'before' ? 'before' : 'after';
 const FIXTURE_ROOT = path.join(__dirname, '../fixtures/issue-29');
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/issue-29');
+/** Without EVIDENCE=1 the screenshots in the repository stay as they are (issue #51) */
+const WRITES_EVIDENCE = !!process.env.EVIDENCE;
 const ACTIVE = '.markdown-viewer__buffer--active';
 const HEADING_OFFSET = 12;
 
@@ -146,6 +149,7 @@ async function clickLink(text: string, modifiers: { ctrl?: boolean; shift?: bool
 }
 
 async function shot(name: string, target: Page = page): Promise<void> {
+  if (!WRITES_EVIDENCE) return;
   await target.screenshot({ path: path.join(EVIDENCE_DIR, `${PHASE}-${name}.png`), fullPage: false });
 }
 
@@ -172,27 +176,21 @@ function dumpConsole(label: string, mark: number, pattern: RegExp, max = 80): vo
 
 test.beforeAll(async () => {
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
-  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  if (WRITES_EVIDENCE) fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
 
   writeFixture('page-a.md', buildPageA());
   writeFixture('page-b.md', buildPageB());
   writeFixture('docs/README.md', '# Docs Intro\n\nReadme inside docs.\n');
   writeFixture('docs/other.md', '# Other\n');
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js')],
-    timeout: 60000,
-  });
+  ({ electronApp, page } = await startApp(FIXTURE_ROOT));
 
-  page = await electronApp.firstWindow();
   page.on('console', (msg) => consoleLog.push(`[${msg.type()}] ${msg.text().slice(0, 400)}`));
-  await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await page.setViewportSize({ width: 1280, height: 800 });
 });
 
 test.afterAll(async () => {
   if (electronApp) {
-    await electronApp.close();
+    await stopApp(electronApp);
   }
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
 });

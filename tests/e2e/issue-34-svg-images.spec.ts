@@ -5,10 +5,11 @@
  * (`--workers=2 --fully-parallel`). With EVIDENCE=1 they also write the screenshots.
  */
 
-import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { startApp, stopApp } from './app';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/34');
 const PICTURE = path.join(__dirname, '../../docs/evidence/36/question.png'); // 1280 by 800
@@ -133,15 +134,8 @@ test.beforeEach(async () => {
   write(path.join(docs, 'images', 'picture 1.png'), fs.readFileSync(PICTURE));
   write(path.join(docs, 'docs', 'C# notes.md'), `# Sharp\n\n${FILLER}\n## Two\n\n${FILLER}`);
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog, session, shell }, { folder, picture }) => {
+  ({ electronApp, page } = await startApp(root));
+  await electronApp.evaluate(({ dialog, session, shell }, { folder, picture }) => {
     const state = globalThis as any;
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
     state.opened = [];
@@ -153,14 +147,11 @@ test.beforeEach(async () => {
       state.requests.push(request.url);
       return new Response(Buffer.from(picture, 'base64'), { headers: { 'content-type': 'image/png' } });
     });
-  }, { folder: docs, picture: fs.readFileSync(PICTURE).toString('base64') })).toPass({ timeout: 10000 });
+  }, { folder: docs, picture: fs.readFileSync(PICTURE).toString('base64') });
 });
 
 test.afterEach(async () => {
-  // Now and then the application does not close, also without an image: stop it then
-  const stop = setTimeout(() => electronApp?.process().kill(), 5000);
-  await electronApp?.close();
-  clearTimeout(stop);
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -947,9 +938,9 @@ test('AC5: the folder of a document can be opened from the tab of its image', as
 });
 
 test('#49: the links in the tab of a drawing stay those of the picture, also after its folder is opened', async () => {
-  await expect(() => electronApp.evaluate(({ dialog }, file) => {
+  await electronApp.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog;
-  }, path.join(docs, 'README.md'))).toPass({ timeout: 10000 });
+  }, path.join(docs, 'README.md'));
   write(path.join(docs, 'README.md'), README);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('menu:open-file')));
   await expect(viewer().locator('h1')).toHaveText('Readme');

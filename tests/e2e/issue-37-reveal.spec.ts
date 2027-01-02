@@ -9,10 +9,11 @@
  * settings of an installed MarkRead.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/37');
 
@@ -90,24 +91,17 @@ test.beforeEach(async () => {
   secondFile = write(path.join(folderB, 'sub', 'second-page.md'), '# Second\n');
 
   consoleLog = [];
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
+  ({ electronApp, page } = await startApp(root));
   const userData = await electronApp.evaluate(({ app }) => app.getPath('userData'));
   expect(path.basename(userData)).toBe('user-data');
-
-  page = await electronApp.firstWindow();
   page.on('console', (msg) => consoleLog.push(msg.text()));
   page.on('pageerror', (err) => consoleLog.push(err.message));
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
   await openFolder(folderA, () => page.locator('.folder-opener__button').click());
   await expect(row(path.join(folderA, 'README.md'))).toBeVisible();
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

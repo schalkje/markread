@@ -7,10 +7,11 @@
  * The application has its own user data folder.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 let root: string;
 let folderA: string;
@@ -43,12 +44,9 @@ async function goHome(): Promise<void> {
 }
 
 async function openFolder(folderPath: string, trigger: () => Promise<void>): Promise<void> {
-  // Now and then Playwright loses its connection to the main process while the application starts
-  await expect(async () => {
-    await electronApp.evaluate(({ dialog }, p) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
-    }, folderPath);
-  }).toPass({ timeout: 10000 });
+  await electronApp.evaluate(({ dialog }, p) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
+  }, folderPath);
   await trigger();
   await expect(page.locator('.folder-switcher__name')).toContainText(path.basename(folderPath));
 }
@@ -87,13 +85,8 @@ test.beforeEach(async () => {
   write(path.join(folderB, 'README.md'), '# Readme B\n');
   write(path.join(folderB, 'sub', 'deep.md'), '# Deep B\n');
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
-  await page.setViewportSize({ width: 1280, height: 800 });
   await openFolder(folderA, () => page.locator('.folder-opener__button').click());
   await expectDocument('Readme A');
   await openFolder(folderB, async () => {
@@ -104,10 +97,7 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  // Now and then the application does not close: stop it then
-  const stop = setTimeout(() => electronApp?.process().kill(), 5000);
-  await electronApp?.close();
-  clearTimeout(stop);
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

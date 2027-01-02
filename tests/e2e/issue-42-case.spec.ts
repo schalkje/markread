@@ -8,11 +8,12 @@
  * application gets its own user data folder, and the system dialog is replaced by a stub.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { execFileSync } from 'child_process';
+import { startApp, stopApp } from './app';
 
 let root: string;
 let electronApp: ElectronApplication;
@@ -35,10 +36,9 @@ const tabs = (): Locator => page.locator('.tab-bar__tabs .tab:not(.tab--home)');
 const heading = (): Locator => page.locator('.markdown-viewer__buffer--active h1');
 
 async function open(item: 'Open File' | 'Open Folder', chosen: string): Promise<void> {
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog }, p) => {
+  await electronApp.evaluate(({ dialog }, p) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
-  }, chosen)).toPass({ timeout: 10000 });
+  }, chosen);
   await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.locator('.title-bar__dropdown').getByText(item, { exact: true }).click();
 }
@@ -52,18 +52,12 @@ async function openFolderCount(): Promise<number> {
 
 test.beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-42-'));
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

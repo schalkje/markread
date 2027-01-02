@@ -10,11 +10,12 @@
  * Every image has its own size, by which the test finds it in the PDF.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
+import { startApp, stopApp } from './app';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/33');
 const NAMES = ['plain.png', 'my image.png', 'C# notes.png', '100% done.png', 'this & that.png', 'copy (1).png', "it's.png", 'été.png'];
@@ -34,15 +35,11 @@ function write(file: string, content: string | Buffer): string {
 
 /** A PNG with this width, 40 high */
 async function png(width: number): Promise<Buffer> {
-  let base64 = '';
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(async () => {
-    base64 = await electronApp.evaluate(({ nativeImage }, w) => {
-      const pixels = Buffer.alloc(w * 40 * 4);
-      for (let i = 0; i < pixels.length; i += 4) pixels.writeUInt32LE(0xff0969da, i);
-      return nativeImage.createFromBitmap(pixels, { width: w, height: 40 }).toPNG().toString('base64');
-    }, width);
-  }).toPass({ timeout: 10000 });
+  const base64 = await electronApp.evaluate(({ nativeImage }, w) => {
+    const pixels = Buffer.alloc(w * 40 * 4);
+    for (let i = 0; i < pixels.length; i += 4) pixels.writeUInt32LE(0xff0969da, i);
+    return nativeImage.createFromBitmap(pixels, { width: w, height: 40 }).toPNG().toString('base64');
+  }, width);
   return Buffer.from(base64, 'base64');
 }
 
@@ -81,23 +78,16 @@ test.beforeEach(async () => {
   docs = path.join(root, 'My Docs');
   pdf = path.join(root, 'result.pdf');
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
+  ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog }, [folder, file]) => {
+  await electronApp.evaluate(({ dialog }, [folder, file]) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as typeof dialog.showSaveDialog;
-  }, [docs, pdf])).toPass({ timeout: 10000 });
+  }, [docs, pdf]);
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

@@ -9,11 +9,12 @@
  * settings of an installed MarkRead. The system dialog is replaced by a stub.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page, Locator } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { execFileSync } from 'child_process';
+import { startApp, stopApp } from './app';
 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence/32');
 
@@ -32,14 +33,13 @@ function write(file: string, content: string): string {
 
 /** What the system dialog returns from now on; null is a cancelled dialog */
 async function dialogReturns(chosen: string | null): Promise<void> {
-  // Playwright can lose its connection to the main process while the application starts
-  await expect(() => electronApp.evaluate(({ dialog }, p) => {
+  await electronApp.evaluate(({ dialog }, p) => {
     dialog.showOpenDialog = (async () => {
       const g = globalThis as unknown as { dialogsShown?: number };
       g.dialogsShown = (g.dialogsShown ?? 0) + 1;
       return { canceled: p === null, filePaths: p === null ? [] : [p] };
     }) as typeof dialog.showOpenDialog;
-  }, chosen)).toPass({ timeout: 10000 });
+  }, chosen);
 }
 
 const dialogsShown = () =>
@@ -80,14 +80,7 @@ test.beforeEach(async () => {
   write(path.join(folderB, 'other.md'), '# Other B\n');
   looseFile = write(path.join(root, 'loose', 'single.md'), '# Single\n');
 
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js'), `--user-data-dir=${path.join(root, 'user-data')}`],
-    timeout: 60000,
-  });
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.setViewportSize({ width: 1280, height: 800 });
-
+  ({ electronApp, page } = await startApp(root));
   // Start with a document showing, which is where the menu did nothing
   await expect(page.locator('.folder-opener__button')).toBeVisible();
   await dialogReturns(folderA);
@@ -97,7 +90,7 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  await electronApp?.close();
+  await stopApp(electronApp);
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
