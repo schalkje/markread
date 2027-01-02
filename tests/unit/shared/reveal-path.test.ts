@@ -46,6 +46,11 @@ describe('findRevealTarget', () => {
     expect(findRevealTarget(tree, '/docs/Guide/a.md')).toBeNull();
   });
 
+  it('takes the file with exactly this name when a folder holds both (issue #42)', () => {
+    const tree = [file('C:\\docs\\README.md'), file('C:\\docs\\Readme.md')];
+    expect(findRevealTarget(tree, 'C:/docs/Readme.md')?.path).toBe('C:\\docs\\Readme.md');
+  });
+
   it('returns null for a file that is not in the tree, an empty tree and a folder', () => {
     expect(findRevealTarget(windowsTree, 'C:\\docs\\node_modules\\x.md')).toBeNull();
     expect(findRevealTarget([], 'C:\\docs\\README.md')).toBeNull();
