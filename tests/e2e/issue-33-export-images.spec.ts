@@ -666,3 +666,17 @@ test('#45: what a document writes itself does not hide a missing image or change
   await expect(warnings()).toHaveText(['gone.png in README.md', 'blob:https://example.com/1 in README.md']);
   expect(await electronApp.evaluate(() => (globalThis as unknown as { text: string }).text)).toBe(`"url(${good})"`);
 });
+
+/** GHSA-942x-3vjr-7wqp */
+test('#67: a document cannot tell from its styles what is in a file', async () => {
+  const asked = async () => electronApp.evaluate(() => (globalThis as unknown as { askedAt?: number }).askedAt);
+  await serverAnswers(await png(102));
+  const start = Buffer.from('TOP SECRET').toString('base64').slice(0, 8);
+  const secret = fileUrl(write(path.join(docs, 'secret.txt'), 'TOP SECRET'));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    `<style>img[src*="${start}"], div[style*="${start}"]{border-image-source:url(https://example.com/a.png)}</style>`,
+    `<img src="secret.txt"><div style="background:url('${secret}')">x</div>`].join('\n\n'));
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(await asked()).toBeUndefined();
+});
