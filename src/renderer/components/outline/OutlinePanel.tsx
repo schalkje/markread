@@ -86,6 +86,8 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ variant, tabId, onCl
     const frame = window.requestAnimationFrame(() => {
       filterInputRef.current?.focus();
       filterInputRef.current?.select();
+      // Or the panel would take the focus each time it returns (issue #81)
+      useOutlineStore.getState().clearFocusRequest();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [focusFilterRequest]);
@@ -320,9 +322,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ variant, tabId, onCl
       </div>
 
       <nav className="outline-panel__body" aria-label="Document outline">
-        {headings.length === 0 ? (
-          <div className="outline-panel__empty">No headings in this document</div>
-        ) : rows.length === 0 ? (
+        {headings.length === 0 ? null : rows.length === 0 ? ( // None: the document is still being drawn
           <div className="outline-panel__empty">No matching headings</div>
         ) : (
           <ul className="outline-tree" role="tree" aria-label="Headings" ref={treeRef} onKeyDown={handleTreeKeyDown}>

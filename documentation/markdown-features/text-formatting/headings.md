@@ -98,7 +98,8 @@ In MarkRead, headings provide:
 
 ### The Outline Panel
 
-Open the outline with `Ctrl+Alt+O`, **View → Toggle Outline**, or the "Toggle Outline" command. It docks on the
+Show or hide the outline with the button at the right end of the tab bar, `Ctrl+Alt+O`, **View → Toggle Outline**, or
+the "Toggle Outline" command. The button stays in the same place and is marked while the outline shows. It docks on the
 right of the content by default and can be moved into the sidebar below the file tree (**View → Move Outline to
 Left**, the panel's move button, or the *Outline Position* setting). Its visibility, width and follow-scroll toggle are
 remembered between sessions.
@@ -121,7 +122,9 @@ The panel shows:
 - **Keyboard** - With an entry focused: `↑` / `↓` move, `Home` / `End` jump to the first / last entry, `Enter`
   navigates.
 
-Documents without headings show "No headings in this document".
+The outline stays away where there is nothing to list: on the home page, in a diagram tab, on an error screen and for a
+document with fewer than two headings (up to the *Outline Depth*). The button is then dimmed and tells why. The outline
+returns by itself with the next document that has headings.
 
 ### Creating Anchor Links
 

@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+### Added
+- A button at the right end of the tab bar shows and hides the outline.
+
+### Changed
+- The outline stays away where there is nothing to list, such as the home page and documents with fewer than two headings, and returns by itself.
+
+### Fixed
+- MarkRead remembers whether the outline shows, its width and *Follow scroll* when it starts again. They were saved but not read back.
+- With the outline on the left and the sidebar hidden, `Ctrl+Alt+O` shows both. It first switched off an outline that could not be seen.
+- The outline no longer takes the keyboard each time it appears after `Ctrl+G` was used.
+
 ## [0.10.3] - 2027-01-02
 
 ### Fixed

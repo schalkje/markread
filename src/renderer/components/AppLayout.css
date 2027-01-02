@@ -333,8 +333,15 @@
   background: var(--color-btn-active-bg, #d0d7de);
 }
 
+.main-content__row {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
 .editor-area {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   background: var(--color-bg-editor, #ffffff);
 }

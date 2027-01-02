@@ -248,6 +248,38 @@
   flex-shrink: 0;
 }
 
+/* Issue #81: shows and hides the outline */
+.tab-bar__outline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 28px;
+  margin: 0 6px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-secondary, #57606a);
+  cursor: pointer;
+}
+
+.tab-bar__outline:hover {
+  background: var(--tab-hover-bg, #ddd);
+}
+
+.tab-bar__outline[aria-pressed='true'] {
+  background: var(--item-selected-bg, #ddf4ff);
+  color: var(--accent-color, #0969da);
+}
+
+.tab-bar__outline[aria-disabled='true'] {
+  background: transparent;
+  cursor: default;
+  opacity: 0.4;
+}
+
 /* Scrollbar styling for horizontal scroll */
 .tab-bar::-webkit-scrollbar {
   height: 4px;

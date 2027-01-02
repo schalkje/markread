@@ -60,9 +60,12 @@ export async function loadUIState(): Promise<UIState> {
 
 // T165: Save UI state to disk with debouncing
 let saveTimeout: NodeJS.Timeout | null = null;
+let unsavedState: Partial<UIState> = {}; // Changes of every call since the last save (issue #81)
 const SAVE_DEBOUNCE_MS = 500;
 
 export async function saveUIState(state: Partial<UIState>): Promise<void> {
+  unsavedState = { ...unsavedState, ...state };
+
   // Clear existing timeout
   if (saveTimeout) {
     clearTimeout(saveTimeout);
@@ -71,6 +74,8 @@ export async function saveUIState(state: Partial<UIState>): Promise<void> {
   // Debounce saves
   return new Promise((resolve, reject) => {
     saveTimeout = setTimeout(async () => {
+      const changes = unsavedState;
+      unsavedState = {};
       try {
         const filePath = getUIStatePath();
 
@@ -89,7 +94,7 @@ export async function saveUIState(state: Partial<UIState>): Promise<void> {
         // Merge with new state
         const mergedState: UIState = {
           ...currentState,
-          ...state,
+          ...changes,
         };
 
         // Save to disk

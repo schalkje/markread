@@ -5,7 +5,7 @@
  * behaviour of the outline panel:
  *  - listing, count, relative nesting and de-duplicated heading ids
  *  - click-to-navigate, scrollspy (activation line + bottom rule)
- *  - filter, collapse/expand, left/right position, empty state
+ *  - filter, collapse/expand, left/right position
  *  - Appearance settings controls
  *
  * Run after `npm run build`:
@@ -243,10 +243,9 @@ test.describe(`Issue #25 evidence (${PHASE}) - outline panel`, () => {
     await expect(page.locator('.outline-panel--right')).toBeVisible({ timeout: 5000 });
   });
 
-  test('6. empty state for a document without headings', async () => {
+  test('6. no outline for a document without headings (issue #81)', async () => {
     await openFile('docs/no-headings.md', 'p:has-text("Just a paragraph")');
-    await expect(page.locator('.outline-panel__empty')).toHaveText('No headings in this document');
-    await shot('07-empty-state');
+    await expect(page.locator('.outline-panel')).toHaveCount(0);
   });
 
   test('7. Ctrl+G focuses the filter; arrow keys and Enter navigate the tree', async () => {

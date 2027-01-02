@@ -913,6 +913,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     applyPendingFragment(bufferElement);
   }, [pendingFragment, isTransitioning, activeBuffer, filePath]);
 
+  // Issue #81: an error screen has no outline
+  const hasError = !!(error || renderError);
+  useEffect(() => {
+    useOutlineStore.setState({ hasError });
+    return () => useOutlineStore.setState({ hasError: false });
+  }, [hasError]);
+
   // Issue #25: Home screen / diagram tabs unmount the viewer - clear the outline
   useEffect(() => {
     return () => {
