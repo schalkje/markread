@@ -138,6 +138,21 @@ export class ClipboardService {
         true
       );
     }
+
+    if (content.format !== 'png') return;
+    const png = new Uint8Array(await content.imageBlob.arrayBuffer());
+    // When looking fails, nothing is known, and then the copy counts as done
+    const isCopied = await window.exportApi.isOnClipboard({ png }).catch((error) => {
+      console.error('The clipboard could not be checked:', error);
+      return true;
+    });
+    if (!isCopied) {
+      throw new ClipboardError(
+        ClipboardErrorCode.WRITE_FAILED,
+        'The image could not be copied: Windows did not give access to the clipboard. Please try again.',
+        true
+      );
+    }
   }
 
   /**

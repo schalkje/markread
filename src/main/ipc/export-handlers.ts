@@ -4,7 +4,7 @@
  * Handles IPC communication for export operations between main and renderer
  */
 
-import { ipcMain, dialog, net, shell, BrowserWindow } from 'electron';
+import { ipcMain, clipboard, dialog, nativeImage, net, shell, BrowserWindow } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
@@ -12,6 +12,7 @@ import { getPdfExportService } from '../services/export/PdfExportService';
 import { getFolderExportService } from '../services/export/FolderExportService';
 import { getExportSettingsStore } from '../services/export/ExportSettingsStore';
 import { getExportLogger } from '../services/export/ExportLogger';
+import { isOnClipboard } from '../services/clipboard-check';
 import { readImage } from '../services/image-source';
 import { getImageName } from '../../shared/utils/images';
 import { SettingsManager } from '../services/storage/settings-manager';
@@ -520,6 +521,12 @@ export function registerExportHandlers(mainWindow: BrowserWindow): void {
     } catch (error: any) {
       return { success: false, error: error.message || 'The image could not be read' };
     }
+  });
+
+  // Issue #69: whether a picture that was copied is on the clipboard
+  ipcMain.handle('image:isOnClipboard', async (_event, payload) => {
+    const { png } = z.object({ png: z.instanceof(Uint8Array) }).parse(payload);
+    return isOnClipboard(nativeImage.createFromBuffer(Buffer.from(png)), () => clipboard.readImage());
   });
 
   ipcMain.handle('image:save', async (event, payload) => {
