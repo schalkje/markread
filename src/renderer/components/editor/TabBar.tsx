@@ -17,6 +17,7 @@ import { useTabsStore } from '../../stores/tabs';
 import { useFoldersStore } from '../../stores/folders';
 import { findRevealFolderId } from '../../../shared/utils/reveal-path';
 import { isSameFilePath } from '../../../shared/utils/link-fragments';
+import { learnDifferentFiles } from '../../services/different-files';
 import { getItemPaths } from '@shared/utils/file-paths';
 import { TabContextMenu } from './TabContextMenu';
 import type { Tab } from '@shared/types/entities';
@@ -146,9 +147,11 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
     setContextMenu(null);
   };
 
-  const handleContextMenuRevealInSidebar = (tabId: string) => {
+  const handleContextMenuRevealInSidebar = async (tabId: string) => {
+    setContextMenu(null);
     const tab = tabs.find(t => t.id === tabId);
     if (tab && tab.filePath) {
+      await learnDifferentFiles(tab.filePath);
       // Reveal the file in the open folder that holds it, which is not always the folder
       // of the tab (issue #37). Without one, only the tab is activated.
       const folderId = tab.folderId ? findRevealFolderId(folders, tab.folderId, tab.filePath) : null;
@@ -172,7 +175,6 @@ export const TabBar: React.FC<TabBarProps> = ({ onTabClick, onTabClose, onHomeCl
         }));
       }
     }
-    setContextMenu(null);
   };
 
   // T063m: Drag and drop handlers

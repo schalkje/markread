@@ -77,6 +77,7 @@ import { findDefaultFile } from '@shared/constants/defaultFiles';
 import { removeFromConnectionHistory } from '../utils/connection-history';
 import type { Folder } from '@shared/types/entities';
 import { isSameFilePath } from '@shared/utils/link-fragments';
+import { learnDifferentFiles } from '../services/different-files';
 import './AppLayout.css';
 
 // T016: Base layout component with sidebar/content/toolbar structure
@@ -2793,6 +2794,7 @@ const AppLayout: React.FC = () => {
    * @param forceContext - Force a specific context ('direct' or 'folder'), useful when opening from home page
    */
   const handleFileOpened = async (filePath: string, content: string, forceContext?: 'direct' | 'folder', fragment?: string | null) => {
+    await learnDifferentFiles(filePath);
     // T063: Create a tab for this file with deterministic ID based on context
     const { tabs, addTab, setActiveTab } = useTabsStore.getState();
     const fileName = filePath.split(/[/\\]/).pop() || 'Untitled';
@@ -3290,6 +3292,7 @@ const AppLayout: React.FC = () => {
    * document. When that fails, the folders are as they were before (issue #32).
    */
   const addAndOpenFolder = async (newFolder: Folder) => {
+    await learnDifferentFiles(newFolder.path);
     const { addFolder, activeFolderId: previousFolderId } = useFoldersStore.getState();
     const openedFolder = findOpenFolder(newFolder.path);
     const folder = openedFolder ?? newFolder;
@@ -3356,6 +3359,7 @@ const AppLayout: React.FC = () => {
 
   /** Let the user choose a file. It opens on its own, unless a tab already shows it. */
   const openFile = () => chooseAndOpen(pickFile, async ({ filePath, content }) => {
+    await learnDifferentFiles(filePath);
     const tabs = Array.from(useTabsStore.getState().tabs.values()).filter((t) => isSameFilePath(t.filePath, filePath));
     const openTab = tabs.find((t) => t.isDirectFile) ?? tabs[0];
     if (openTab) {
@@ -3368,6 +3372,7 @@ const AppLayout: React.FC = () => {
 
   /** Let the user choose a folder. Its first document opens, unless the folder already has a tab. */
   const openFolder = () => chooseAndOpen(pickFolder, async (folderPath) => {
+    await learnDifferentFiles(folderPath);
     const openedFolder = findOpenFolder(folderPath);
     const folder = openedFolder ?? createLocalFolder(folderPath);
     const getFolderTabs = () =>
@@ -3701,6 +3706,7 @@ const AppLayout: React.FC = () => {
                     const folderName = folderPath.split(/[\\/]/).pop() || 'Untitled';
 
                     // Check if this folder is already open
+                    await learnDifferentFiles(folderPath);
                     const { folders, addFolder, setActiveFolder } = useFoldersStore.getState();
                     const existingFolder = folders.find(f => isSameFilePath(f.path, folderPath));
 

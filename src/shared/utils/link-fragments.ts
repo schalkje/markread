@@ -38,10 +38,19 @@ export function decodeFragment(rawFragment: string): string | null {
   return decoded || null;
 }
 
+/** Files and folders that are known to be different, although their paths differ only in case */
+const differentFiles: [string, string][] = [];
+
+/** Remember that these two paths are two files or folders, and so is everything in them (issue #42) */
+export function rememberDifferentFiles(a: string, b: string): void {
+  if (isSameFilePath(a, b)) differentFiles.push([normalizeFsPath(a), normalizeFsPath(b)]);
+}
+
 /**
  * Whether two absolute paths refer to the same file. Separators are
  * normalised; the comparison is case-insensitive when either path looks like
- * a Windows path (drive letter or UNC), since those file systems are.
+ * a Windows path (drive letter or UNC), since those file systems mostly are.
+ * `rememberDifferentFiles` has the exceptions.
  */
 export function isSameFilePath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
@@ -49,7 +58,9 @@ export function isSameFilePath(a: string | null | undefined, b: string | null | 
   const nb = normalizeFsPath(b);
   if (na === nb) return true;
   if (looksLikeWindowsPath(na) || looksLikeWindowsPath(nb)) {
-    return na.toLowerCase() === nb.toLowerCase();
+    const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+    return na.toLowerCase() === nb.toLowerCase()
+      && !differentFiles.some(([a, b]) => (isIn(na, a) && isIn(nb, b)) || (isIn(na, b) && isIn(nb, a)));
   }
   return false;
 }

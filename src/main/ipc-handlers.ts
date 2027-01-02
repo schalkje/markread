@@ -12,6 +12,7 @@ import { registerSearchHandlers } from './ipc/search-handlers';
 import { registerSettingsHandlers } from './ipc/settings-handlers';
 import { mayOpen, rememberOpened } from './services/network-access';
 import { resolveLinkPath } from './services/path-resolver';
+import { areDifferentFiles } from './services/same-file';
 
 // T011: IPC handler registration system with Zod validation (research.md Section 6)
 
@@ -135,6 +136,16 @@ export function registerIpcHandlers(mainWindow: BrowserWindow) {
         success: false,
         error: error.message,
       };
+    }
+  });
+
+  // Issue #42: whether two paths that differ only in case are two files or folders
+  ipcMain.handle('file:areDifferent', async (_event, payload) => {
+    try {
+      const { a, b } = validatePayload(z.object({ a: z.string().min(1), b: z.string().min(1) }), payload);
+      return { success: true, different: await areDifferentFiles(a, b) };
+    } catch (error: any) {
+      return { success: false, error: error.message };
     }
   });
 

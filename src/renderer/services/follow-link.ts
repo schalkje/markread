@@ -9,6 +9,7 @@
 import { generateDirectoryListingMarkdown } from '@shared/utils/directory-listing';
 import { isSvgFile } from '@shared/utils/images';
 import { isSameFilePath } from '@shared/utils/link-fragments';
+import { learnDifferentFiles } from './different-files';
 import { decodeLinkPath, toMdFileUrl } from '@shared/utils/link-paths';
 import { getLinkTarget } from '@shared/utils/link-target';
 import { useSettingsStore } from '../stores/settings';
@@ -134,6 +135,7 @@ async function followLink(href: string, destination: Destination, source: LinkSo
   }
 
   const filePath: string = result.absolutePath;
+  await learnDifferentFiles(filePath, [source.documentPath]);
   const newTab = destination === 'new-tab' || (destination === 'here' && !source.openDocument);
   if (result.isDirectory || asFolder) {
     // With a README in the folder, the path is that of the README
