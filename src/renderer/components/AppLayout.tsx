@@ -246,6 +246,7 @@ const AppLayout: React.FC = () => {
   // Issue #68: Retry on the error screen. A file that failed to open from the sidebar or a search is
   // not the current one, so that is opened again; otherwise the current file is read again.
   const openAgainRef = useRef<(() => Promise<void>) | null>(null);
+  const isOpeningAgainRef = useRef(false);
   const [readAttempt, setReadAttempt] = useState(0);
 
   // Ref to track which file is currently being loaded (prevents race conditions)
@@ -2065,6 +2066,7 @@ const AppLayout: React.FC = () => {
       }
     } catch (err) {
       console.error('[AppLayout] Error reloading file:', err);
+      openAgainRef.current = null;
       setError('File was modified but failed to reload');
     }
   }, [setToast, activeTabId]);
@@ -3534,6 +3536,7 @@ const AppLayout: React.FC = () => {
             setCurrentContent(content);
             console.log('[AppLayout] Cached content for:', fileToLoad, 'length:', content.length);
           } else {
+            openAgainRef.current = null;
             setError(result?.error?.message || result?.error || 'Failed to load file');
           }
         }
@@ -3541,6 +3544,7 @@ const AppLayout: React.FC = () => {
         // Only update error if this is still the current file
         if (loadingFileRef.current === fileToLoad && currentFile === fileToLoad) {
           console.error('Error loading file:', err);
+          openAgainRef.current = null;
           setError(err instanceof Error ? err.message : 'Unknown error');
         }
       } finally {
@@ -3558,9 +3562,15 @@ const AppLayout: React.FC = () => {
     if (!error) openAgainRef.current = null;
   }, [error]);
 
-  const retryReading = () => {
+  const retryReading = async () => {
+    if (isOpeningAgainRef.current) return; // A drive can be slow to answer
     if (openAgainRef.current) {
-      void openAgainRef.current();
+      isOpeningAgainRef.current = true;
+      try {
+        await openAgainRef.current();
+      } finally {
+        isOpeningAgainRef.current = false;
+      }
     } else if (currentFile) {
       contentLoadedManually.current = false;
       // What is remembered is older than the error. A listing or an overview has no file to read.

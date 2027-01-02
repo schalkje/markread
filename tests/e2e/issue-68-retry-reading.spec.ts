@@ -40,7 +40,8 @@ test.beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-68-'));
   folder = path.join(root, 'Folder');
   fs.mkdirSync(folder);
-  fs.writeFileSync(path.join(folder, 'README.md'), '# Readme\n\n[To other](other.md)\n');
+  fs.writeFileSync(path.join(folder, 'README.md'), '# Readme\n\n[To other](other.md)\n\n[To third](third.md)\n');
+  fs.writeFileSync(path.join(folder, 'third.md'), '# Third\n');
   fs.writeFileSync(path.join(folder, 'other.md'), '# Other\n\nunmistakable\n');
   ({ electronApp, page } = await startApp(root));
   await expect(page.locator('.folder-opener__button')).toBeVisible();
@@ -103,9 +104,10 @@ test('after the error of one file, another one opens, and its own Retry is used'
   await expect(errorScreen()).toHaveCount(0);
   await expect(heading()).toHaveText('Readme');
 
-  await shown().getByText('To other').click({ modifiers: ['Control'] });
+  await makeUnreadable('third.md');
+  await shown().getByText('To third').click({ modifiers: ['Control'] });
   await expect(errorScreen()).toBeVisible();
   await makeUnreadable(null);
   await retry();
-  await expect(heading()).toHaveText('Other');
+  await expect(heading()).toHaveText('Third');
 });
