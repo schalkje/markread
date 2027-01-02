@@ -2005,7 +2005,7 @@ export class FolderExportService extends EventEmitter {
     try {
       if (typeof mermaid !== 'undefined') {
         mermaid.initialize({ startOnLoad: false, theme: 'default' });
-        mermaid.run({ querySelector: 'pre.mermaid' }).then(function() {
+        mermaid.run({ querySelector: 'pre.mermaid' }).catch(function() {}).then(window.redrawDiagrams).then(function() {
           window.__mermaidReady = true;
         }).catch(function() {
           window.__mermaidReady = true;
@@ -2033,17 +2033,16 @@ export class FolderExportService extends EventEmitter {
     return new Promise((resolve) => {
       const maxWait = 15000;
       const interval = 200;
-      let elapsed = 0;
+      let started = Date.now();
 
       const check = () => {
-        elapsed += interval;
-        if (elapsed >= maxWait) {
+        if (Date.now() - started >= maxWait) {
           resolve();
           return;
         }
         embedImages()
           .then((found) => {
-            if (found) elapsed = 0;
+            if (found) started = Date.now();
             return found ? false : runInPage(window, 'window.__mermaidReady === true');
           })
           .then((ready) => {

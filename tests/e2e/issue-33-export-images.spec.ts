@@ -601,3 +601,44 @@ test('fields of a form do not stop the export', async () => {
   expect(widthsInPdf()).toEqual([101]);
   await expect(warnings()).toHaveText(['a.png in README.md', 'c.png in README.md']);
 });
+
+test('#45 AC1: an image in any label of a diagram is in the PDF with room around it', async () => {
+  const image = (width: number) => `<img src='${width}.png'>`;
+  const diagrams = [
+    `graph TD\n  A -->|"${image(101)}"| B\n  subgraph S["${image(102)}"]\n    C --> D\n  end`,
+    `graph TD\n  A["<img loading='lazy' data-export-image='7' src='103.png'>"] --> B`,
+    `erDiagram\n  A["${image(104)}"] { string n }`,
+    `block-beta\n  a["${image(105)}"] b`,
+    `classDiagram\n  class A["${image(106)}"]`,
+    `stateDiagram-v2\n  s1: ${image(107)}\n  [*] --> s1`,
+    `graph TD\n  A -->|"<img src='gone.png'>"| B["<img data-export-image='x'>"]`,
+  ];
+  for (let width = 101; width <= 107; width++) write(path.join(docs, `${width}.png`), await png(width));
+  write(path.join(docs, 'README.md'), `# Readme\n\n${diagrams.map((diagram) => `\`\`\`mermaid\n${diagram}\n\`\`\``).join('\n\n')}\n`);
+  await openFolder();
+  await exportFromMenu('Export to PDF');
+  // Chromium leaves an image that is cut off completely out of the PDF
+  expect(widthsInPdf()).toEqual([101, 102, 103, 104, 105, 106, 107]);
+  await expect(warnings()).toHaveText(['gone.png in README.md', 'An image in a diagram in README.md']);
+});
+
+test('#45 AC3: a file in a style is found and named, however it is used', async () => {
+  const good = fileUrl(write(path.join(docs, 'good.png'), await png(101)));
+  const damaged = fileUrl(write(path.join(docs, 'damaged.png'), 'this is no image'));
+  write(path.join(docs, 'README.md'), ['# Readme',
+    `<style>:root{--c:red} .a{width:150px;height:40px;background:var(--c) url("${good}")} .other{background:url("${damaged}")} .x{--x:"${'url(file:'.repeat(20000)}"}</style>`,
+    '<div class="a"></div>'].join('\n\n'));
+  write(path.join(docs, 'sub', 'page.md'), `# Page\n\n<div class="other"></div>\n\n![](../damaged.png)\n\n<div style="background-image:${Array(800).fill(`url('${good}')`).join()}"></div>\n`);
+  await openFolder();
+  await exportFromMenu('Export Folder to PDF');
+  expect(widthsInPdf()).toEqual([101]);
+  await expect(warnings()).toHaveText([/^(\.\.\/)?damaged\.png in sub[\\/]page\.md$/, /^damaged\.png in sub[\\/]page\.md$/]);
+});
+
+test('#45: names in a page without a file do not stop its export', async () => {
+  write(path.join(docs, 'README.md'), '# Readme\n');
+  const result = await page.evaluate(() => (window as unknown as {
+    exportApi: { exportToPdf: (p: { htmlContent: string }) => Promise<{ success: boolean; job?: { warnings?: unknown } }> };
+  }).exportApi.exportToPdf({ htmlContent: '<h1 id="exportImages">Export images</h1><img src="gone.png">' }));
+  expect(result.job?.warnings).toEqual([{ kind: 'image', name: 'gone.png' }]);
+});

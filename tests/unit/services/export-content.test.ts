@@ -10,8 +10,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { resolveObjectURL } from 'buffer';
 import MarkdownIt from 'markdown-it';
-import { ImageReader, showImageScript, type ImageSource, toWarnings } from '../../../src/main/services/export/export-content';
+import { addFileScript, ImageReader, showImageScript, type ImageSource, toWarnings } from '../../../src/main/services/export/export-content';
 import { toMdFileUrl } from '../../../src/shared/utils/link-paths';
 import { rememberOpened } from '../../../src/main/services/network-access';
 
@@ -130,15 +131,21 @@ it('a large file on a computer that answers may take longer', async () => {
   expect(await reader.read('b.png', from)).toBe('data:');
 });
 
-describe('showImageScript', () => {
-  it('gives the image exactly this address, and keeps the one it had', () => {
+describe('the files of images', () => {
+  it('are in the page as they are on the disk, with their type', async () => {
+    const window = { exportFiles: [] as string[] };
+    const content = Buffer.from([0, 128, 255, 34, 92]);
+    new Function('window', addFileScript(`data:image/svg+xml;base64,${content.toString('base64')}`))(window);
+    const blob = resolveObjectURL(window.exportFiles[0])!;
+    expect(blob.type).toBe('image/svg+xml');
+    expect(Buffer.from(await blob.arrayBuffer())).toEqual(content);
+  });
+
+  it('go to the image with this number, which also hears that there is none', () => {
     const shown: unknown[] = [];
-    const image = { src: 'a.png', document: 1, show: (address: unknown) => shown.push(address) };
-    const window = { exportImages: [null, image], exportNames: new Map() };
-    const address = `data:"'\\ </script>`;
-    for (const each of [address, null]) new Function('window', showImageScript(1, each))(window);
-    expect(shown).toEqual([address, null]);
-    expect(window.exportNames).toEqual(new Map([[1, new Map([[address, new Set(['a.png'])]])]]));
+    const window = { exportImages: [null, { show: (address: unknown) => shown.push(address) }], exportFiles: ['blob:a', 'blob:b'] };
+    for (const file of [1, null]) new Function('window', showImageScript(1, file))(window);
+    expect(shown).toEqual(['blob:b', null]);
   });
 });
 

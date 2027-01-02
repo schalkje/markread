@@ -98,6 +98,8 @@ export class ImageReader {
 export interface PageImage {
   src: string;
   document: number | null;
+  /** Mermaid waits for this image, so it has to hear that there is no file too */
+  waits: boolean;
 }
 
 /**
@@ -128,27 +130,109 @@ const FIND_IN_DOCUMENTS = `
   };`;
 
 /**
- * Has to run in the page before Mermaid draws. Mermaid measures a label when its images have
+ * Has to run in the page before Mermaid draws. Mermaid measures most labels when their images have
  * loaded or failed, so a local image in a label has to wait for its file: until `showImageScript`
- * gives it an address, it has none and says that it is not complete.
+ * gives it an address, it has none and says that it is not complete. Mermaid then puts a copy of
+ * the drawing in the page without the addresses it does not know. The mark on an image says which
+ * one it was.
+ *
+ * Mermaid does not wait for images in some labels, such as those of arrows, and then cuts them off.
+ * `redrawDiagrams` draws such a diagram again with the sizes that are known by then.
  */
 export const HOLD_DIAGRAM_IMAGES_SCRIPT = `
   window.exportImages = [];
-  new MutationObserver(() => {
-    for (const image of document.querySelectorAll('pre.mermaid img[src]:not([data-export-asked])')) {
-      const src = image.getAttribute('src').trim();
-      if (!src || /^(data|https?):/i.test(src)) continue;
-      // Mermaid copies the finished drawing, and keeps this mark
-      image.setAttribute('data-export-asked', '');
-      image.removeAttribute('src');
-      Object.defineProperty(image, 'complete', { value: false, configurable: true });
-      const show = (address) => {
-        delete image.complete;
-        image.src = address ?? src;
-      };
-      window.exportImages.push({ element: image, src, show });
+  const diagrams = new Map([...document.querySelectorAll('pre.mermaid')].map((diagram) => [diagram, diagram.innerHTML]));
+  const known = new Map();
+
+  const holdImages = (diagram) => {
+    for (const image of diagram.querySelectorAll('img')) {
+      image.loading = 'eager'; // Mermaid waits for it, also when it is not in view
+      const src = (image.getAttribute('src') || '').trim();
+      let mark = image.getAttribute('data-export-image');
+      if (mark !== null && window.exportImages[mark]?.diagram !== diagram) {
+        image.removeAttribute('data-export-image'); // Written by the document
+        mark = null;
+      }
+      const before = known.get(diagram)?.get(src);
+      if (!src && mark !== null) {
+        window.exportImages[mark].addCopy(image);
+      } else if (before && mark === null) {
+        image.setAttribute('data-export-image', before.mark);
+        image.src = before.address;
+        if (before.width) {
+          image.style.aspectRatio = before.width + '/' + before.height;
+          if (!['width', 'height'].some((side) => image.hasAttribute(side) || image.style[side])) image.style.width = before.width + 'px';
+          // The export keeps images within the element around them, which here gets its size from the image
+          image.style.maxWidth ||= 'none';
+        }
+      } else if (src && mark === null && !/^(data|https?|blob):/i.test(src)) {
+        const copies = [image];
+        image.setAttribute('data-export-image', window.exportImages.length);
+        image.removeAttribute('src');
+        Object.defineProperty(image, 'complete', { value: false, configurable: true });
+        const entry = {
+          src,
+          diagram,
+          show: (address) => {
+            delete image.complete;
+            entry.shown = address ?? src;
+            copies.forEach((copy) => { copy.src = entry.shown; });
+          },
+          addCopy: (copy) => {
+            if (entry.shown) copy.src = entry.shown;
+            else if (!copies.includes(copy)) copies.push(copy);
+          },
+        };
+        image.addEventListener = (...listener) => {
+          entry.isWaitedFor = true;
+          EventTarget.prototype.addEventListener.apply(image, listener);
+        };
+        window.exportImages.push(entry);
+      }
     }
-  }).observe(document.documentElement, { childList: true, subtree: true });`;
+  };
+  for (const diagram of diagrams.keys()) {
+    new MutationObserver(() => holdImages(diagram)).observe(diagram, { childList: true, subtree: true });
+  }
+  // Some labels are measured at once, before the observer hears of them
+  const html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+  Object.defineProperty(Element.prototype, 'innerHTML', { ...html, set(value) {
+    html.set.call(this, value);
+    const diagram = known.size > 0 && Element.prototype.closest.call(this, 'pre.mermaid');
+    if (known.has(diagram)) holdImages(diagram);
+  } });
+
+  window.redrawDiagrams = async () => {
+    const imagesOf = (diagram) => [...diagram.querySelectorAll('img[data-export-image]')];
+    const held = new Set(window.exportImages.map((image) => image.diagram));
+    for (const diagram of diagrams.keys()) {
+      if (!held.has(diagram)) continue;
+      while (imagesOf(diagram).some((image) => !image.hasAttribute('src') || !image.complete)) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const isCutOff = imagesOf(diagram).some((image) => {
+        if (image.naturalWidth === 0) return false;
+        if (!window.exportImages[image.getAttribute('data-export-image')].isWaitedFor) return true;
+        const room = image.closest('foreignObject')?.getBoundingClientRect();
+        const size = image.getBoundingClientRect();
+        return room && (size.width > room.width + 1 || size.height > room.height + 1);
+      });
+      if (!isCutOff) continue;
+      known.set(diagram, new Map(imagesOf(diagram).map((image) => {
+        const mark = image.getAttribute('data-export-image');
+        const { src, shown } = window.exportImages[mark];
+        return [src, { mark, address: shown, width: image.naturalWidth, height: image.naturalHeight }];
+      })));
+      const drawing = [...diagram.childNodes];
+      try {
+        diagram.innerHTML = diagrams.get(diagram);
+        diagram.removeAttribute('data-processed');
+        await mermaid.run({ nodes: [diagram] });
+      } catch {
+        diagram.replaceChildren(...drawing);
+      }
+    }
+  };`;
 
 /**
  * Runs in the page, and adds the images of its documents to the list. The sections of the
@@ -160,43 +244,55 @@ export const listImagesScript = (sectionMark: string) => `(() => {${REMOVE_NAMES
     [...document.querySelectorAll('[data-export-section^="${sectionMark}:"]')]
       .map((section) => [section, Number(section.dataset.exportSection.split(':')[1])])
   );${FIND_IN_DOCUMENTS}
-  // What the page shows instead of an address of a document, to know it by that address again
-  window.exportNames = new Map();
-  window.exportImages ??= [];
-  const add = (element, src, show) => window.exportImages.push({ element, src, show: (data) => data && show(data) });
+  window.exportFiles = [];
+  // By which address the documents know an image, and what a file in a style is called there
+  window.exportSources = new WeakMap();
+  window.exportStyleFiles = [];
+  window.exportDiagrams = new Map(findInDocuments('pre.mermaid').map(({ element, document }) => [element, document]));
+  // An element with this name as its id stands for the list when nothing held back images
+  if (!Array.isArray(window.exportImages)) window.exportImages = [];
 
-  for (const { element } of findInDocuments('img')) {
+  const addElement = (element, document, src, show) => {
+    if (!src) return;
+    window.exportSources.set(element, src);
+    window.exportImages.push({ src, document, show });
+  };
+  for (const { element, document } of findInDocuments('img')) {
     const src = (element.getAttribute('src') || element.getAttribute('srcset') || '').trim();
-    if (src) add(element, src, (data) => { element.src = data; });
+    addElement(element, document, src, (address) => { element.src = address; });
   }
-  for (const { element } of findInDocuments('image')) {
+  for (const { element, document } of findInDocuments('image')) {
     const src = (element.getAttribute('href') || element.getAttribute('xlink:href') || '').trim();
-    if (src) add(element, src, (data) => element.setAttribute('href', data));
+    addElement(element, document, src, (address) => element.setAttribute('href', address));
   }
 
   // Styles as they are written, so that their order stays as it is. A relative address in them has no file.
-  const addStyle = (element, style) => {
-    for (const property of style) {
-      for (const [whole, , src] of style.getPropertyValue(property).matchAll(/url\\(\\s*(["']?)((?:md)?file:.*?)\\1\\s*\\)/gi)) {
-        add(element, src, (data) => style.setProperty(
-          property,
-          style.getPropertyValue(property).split(whole).join('url("' + data + '")'),
-          style.getPropertyPriority(property)
-        ));
-      }
+  const URLS = /url\\(\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'((?:[^'\\\\]|\\\\.)*)'|([^\\s"'()]+))\\s*\\)/gi;
+  const addStyle = (style, document) => {
+    const files = new Set([...style.cssText.matchAll(URLS)]
+      .map((match) => match[1] ?? match[2] ?? match[3])
+      .filter((src) => /^(md)?file:/i.test(src)));
+    for (const src of files) {
+      window.exportImages.push({ src, document, show: (address) => {
+        // A style can be for print only, and printing does not wait for images
+        const image = Object.assign(new Image(), { src: address });
+        window.exportStyleFiles.push({ address, src, document, image });
+        style.cssText = style.cssText.replace(URLS, (whole, double, single, bare) =>
+          (double ?? single ?? bare) === src ? 'url("' + address + '")' : whole);
+      } });
     }
   };
-  const addRules = (element, rules) => {
+  const addRules = (rules, document) => {
     for (const rule of rules) {
-      if (rule.style && !(rule instanceof CSSFontFaceRule)) addStyle(element, rule.style);
-      if (rule.cssRules) addRules(element, rule.cssRules);
+      if (rule.style && !(rule instanceof CSSFontFaceRule)) addStyle(rule.style, document);
+      if (rule.cssRules) addRules(rule.cssRules, document);
     }
   };
-  for (const { element } of findInDocuments('style')) if (element.sheet) addRules(element, element.sheet.cssRules);
-  for (const { element } of findInDocuments('[style*="url(" i]')) {
+  for (const { element, document } of findInDocuments('style')) if (element.sheet) addRules(element.sheet.cssRules, document);
+  for (const { element, document } of findInDocuments('[style*="url(" i]')) {
     // From the prototype, like matches
     const type = [HTMLElement, SVGElement, MathMLElement].find((each) => element instanceof each);
-    if (type) addStyle(element, Object.getOwnPropertyDescriptor(type.prototype, 'style').get.call(element));
+    if (type) addStyle(Object.getOwnPropertyDescriptor(type.prototype, 'style').get.call(element), document);
   }
 })()`;
 
@@ -208,26 +304,26 @@ export const nextImagesScript = (from: number) => `(async () => {
   for (let i = 0; i < 20 && window.exportImages.length <= ${from} && window.__mermaidReady === false; i++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  return window.exportImages.slice(${from}).map((image) => {
-    image.document = null;
-    for (const [section, number] of window.exportSections) {
-      if (section.compareDocumentPosition(image.element) & Node.DOCUMENT_POSITION_FOLLOWING) image.document = number;
-    }
-    return { src: image.src, document: image.document };
-  });
+  return window.exportImages.slice(${from}).map(({ src, document, diagram }) => (
+    diagram ? { src, document: window.exportDiagrams.get(diagram) ?? null, waits: true } : { src, document, waits: false }
+  ));
 })()`;
 
-/** Shows this address in the image with this number in the list; null when its file cannot be read */
-export const showImageScript = (index: number, address: string | null) => `(() => {
-  const { src, document, show } = window.exportImages[${index}];
-  const address = ${JSON.stringify(address)};
-  if (address) {
-    if (!window.exportNames.has(document)) window.exportNames.set(document, new Map());
-    const names = window.exportNames.get(document);
-    names.set(address, (names.get(address) ?? new Set()).add(src));
-  }
-  show(address);
+/**
+ * Gives the page a file, and that the next number. The page shows it by a `blob:` address, which
+ * stays short however often it is used.
+ */
+export const addFileScript = (data: string) => `(() => {
+  const [, type, content] = /^data:([^;]*);base64,(.*)$/.exec(${JSON.stringify(data)});
+  const text = atob(content);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  window.exportFiles.push(URL.createObjectURL(new Blob([bytes], { type })));
 })()`;
+
+/** Shows the file with this number in the image with this number in the list; null when there is none */
+export const showImageScript = (index: number, file: number | null) =>
+  `window.exportImages[${index}].show(${file === null ? 'null' : `window.exportFiles[${file}]`}); undefined`;
 
 /** Something that does not show in the page */
 export interface MissingItem {
@@ -245,8 +341,15 @@ export interface MissingItem {
  */
 export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   const isLoaded = () => document.readyState === 'complete';
-  const namesOf = (address, document) => [...(window.exportNames.get(document)?.get(address) ?? [])];
   const missing = [];
+  // The addresses by which this document knows a file in a style, or else the one the style is in
+  const namesOf = (address, document) => {
+    const files = window.exportStyleFiles.filter((file) => file.address === address);
+    const own = files.filter((file) => file.document === document);
+    return (own.length > 0 ? own : files.slice(0, 1)).map(({ src }) => src);
+  };
+  const sourceOf = (element) => window.exportSources.get(element)
+    ?? window.exportImages[element.getAttribute('data-export-image') ?? -1]?.src;
   // A complete address of a file in a style or a drawing is long, and only its name helps
   const addMissing = (address, document) => {
     missing.push({ kind: 'image', src: /^(md)?file:/i.test(address) ? address.split('/').pop() : address, document });
@@ -255,15 +358,15 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   const images = findInDocuments('img')
     .map(({ element, document }) => ({
       image: element,
-      src: (element.getAttribute('src') || element.getAttribute('srcset') || '').trim(),
+      src: sourceOf(element) ?? (element.getAttribute('src') || element.getAttribute('srcset') || '').trim(),
       alt: element.alt,
       document,
     }))
     .filter(({ src }) => src);
   images.forEach(({ image }) => { image.loading = 'eager'; });
 
-  // Images in styles and drawings. The policy of the page blocks all but data: and https:. Of those
-  // the page does not say whether they loaded, so they are loaded as an image too.
+  // Images in styles and drawings. The policy of the page blocks all but data:, blob: and https:.
+  // The page does not say whether the last two loaded, so they are loaded as an image too.
   const properties = ['backgroundImage', 'borderImageSource', 'listStyleImage', 'maskImage', 'content'];
   const addressesOf = (element) => {
     if (matches(element, 'image')) return [(element.getAttribute('href') || element.getAttribute('xlink:href') || '').trim()];
@@ -278,10 +381,9 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   findInDocuments(hasStyles ? '*' : '[style*="url(" i], image').forEach(({ element, document }) => {
     for (const address of addressesOf(element)) {
       if (!address || address.startsWith('#') || address.startsWith(location.href + '#')) continue;
-      const names = namesOf(address, document);
-      if (/^https:/i.test(address) || names.length > 0) {
+      if (/^(https|blob):/i.test(address)) {
         if (!copies.has(address)) copies.set(address, Object.assign(new Image(), { src: address }));
-        images.push({ image: copies.get(address), src: address, document, isCopy: true });
+        images.push({ image: copies.get(address), src: (matches(element, 'image') && sourceOf(element)) || address, document, isCopy: true });
       } else if (!/^data:/i.test(address)) {
         addMissing(address, document);
       }
@@ -300,14 +402,11 @@ export const FIND_MISSING_SCRIPT = `(async () => {${FIND_IN_DOCUMENTS}
   }
   for (const { image, src, alt, document, isCopy } of images) {
     if (image.complete && image.naturalWidth > 0) continue;
-    const names = namesOf(src, document);
-    for (const name of names.length > 0 ? names : [src]) {
-      if (isCopy) addMissing(name, document);
-      else missing.push({ kind: 'image', src: name, alt, document });
-    }
+    if (!isCopy) missing.push({ kind: 'image', src, alt, document });
+    else (src.startsWith('blob:') ? namesOf(src, document) : [src]).forEach((name) => addMissing(name, document));
   }
   // Mermaid takes the address from an image when it does not trust it
-  findInDocuments('pre.mermaid img:not([src]):not([srcset])').forEach(({ element, document }) => {
+  findInDocuments('pre.mermaid img:not([src]):not([srcset]):not([data-export-image])').forEach(({ element, document }) => {
     missing.push({ kind: 'image', src: element.alt || 'An image in a diagram', document });
   });
   if (!isLoaded() && images.every(({ image }) => image.complete)) {
