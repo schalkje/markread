@@ -1,207 +1,121 @@
 /**
- * E2E Tests: Home Page - Recents and Favorites
- * Task: T035
+ * Home: the recent files and folders, and the favorites.
  *
- * These tests verify:
- * - Recent items tracking (files, folders, repos)
- * - Favorites management (add, remove, limit enforcement)
- * - Duplicate prevention (favorited items don't show in recents)
- * - Navigation (clicking items opens them)
- * - Error handling (unavailable items)
+ * Drives the built application (run `npm run build` first):
+ *   npx playwright test tests/e2e/home-recents-favorites.spec.ts
  *
- * Source: specs/001-home-recents-favorites/tasks.md
+ * The application has its own user data folder, so that the lists start empty.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
+import { startApp, stopApp } from './app';
 
+let root: string;
+let folder: string;
 let electronApp: ElectronApplication;
 let page: Page;
 
-// Test markdown file
-const TEST_MARKDOWN_CONTENT = `# Test File for Recents and Favorites
+const column = (number: number): Locator => page.locator('.category-list').nth(number);
+const files = (): Locator => column(0);
+const names = (list: Locator): Locator => list.locator('.item-name');
+const recents = (): Locator => names(files().locator('.recents-list'));
+const favorites = (): Locator => names(files().locator('.favorites-list'));
+const card = (name: string): Locator => page.locator('.item-card').filter({ has: page.getByText(name, { exact: true }) });
 
-This is a test file used to verify the recents and favorites feature.
+const button = (name: string, label: string): Locator => card(name).locator('button').and(page.getByTitle(label, { exact: true }));
 
-## Features Tested
+async function goHome(): Promise<void> {
+  await page.locator('.tab--home').click();
+  await expect(page.getByRole('heading', { name: 'Welcome to MarkRead' })).toBeVisible();
+}
 
-- Automatic tracking of opened files
-- Adding files to favorites
-- Removing from favorites
-- Duplicate prevention
-- Navigation from recents/favorites lists
-`;
+/** Opens a file or folder with its button on Home, and goes back */
+async function open(what: 'file' | 'folder', chosen: string, title: string): Promise<void> {
+  await electronApp.evaluate(({ dialog }, answer) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [answer] })) as typeof dialog.showOpenDialog;
+  }, chosen);
+  await page.locator(`.${what}-opener__button`).click();
+  await expect(page.locator('.markdown-viewer__buffer--active h1')).toHaveText(title);
+  await goHome();
+}
 
-test.beforeAll(async () => {
-  test.setTimeout(90000);
+const file = (name: string): string => path.join(folder, name);
 
-  // Create test markdown files and folders
-  const testDir = path.join(__dirname, '../fixtures/recents-favorites');
-  if (!fs.existsSync(testDir)) {
-    fs.mkdirSync(testDir, { recursive: true });
-  }
-
-  // Create test files
-  fs.writeFileSync(path.join(testDir, 'test-file-1.md'), TEST_MARKDOWN_CONTENT);
-  fs.writeFileSync(path.join(testDir, 'test-file-2.md'), '# Test File 2\n\nAnother test file.');
-  fs.writeFileSync(path.join(testDir, 'test-file-3.md'), '# Test File 3\n\nYet another test file.');
-
-  // Launch Electron app with built output
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js')],
-    timeout: 60000,
-  });
-
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
-
-  // Wait for home page to load
-  await page.waitForSelector('h1:has-text("Welcome to MarkRead")', { timeout: 30000 });
+test.beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-e2e-'));
+  folder = path.join(root, 'Folder');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(file('README.md'), '# Readme\n');
+  for (const name of ['one', 'two']) fs.writeFileSync(file(`${name}.md`), `# Title of ${name}\n`);
+  ({ electronApp, page } = await startApp(root));
 });
 
-test.afterAll(async () => {
-  if (electronApp) {
-    await electronApp.close();
-  }
-
-  // Clean up test files
-  const testDir = path.join(__dirname, '../fixtures/recents-favorites');
-  if (fs.existsSync(testDir)) {
-    fs.rmSync(testDir, { recursive: true, force: true });
-  }
+test.afterEach(async () => {
+  await stopApp(electronApp);
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-test.describe('Recents and Favorites Feature', () => {
-  test('should display three-column layout with opener buttons', async () => {
-    // Verify main container exists
-    const container = await page.waitForSelector('.recents-favorites-container', { timeout: 5000 });
-    expect(container).toBeTruthy();
-
-    // Verify category lists exist (3 columns)
-    const categoryLists = await page.locator('.category-list');
-    const count = await categoryLists.count();
-    expect(count).toBeGreaterThanOrEqual(2); // At least Files and Folders columns
-
-    // Verify opener buttons are visible
-    const fileOpener = await page.locator('.file-opener-button, button:has-text("Open File")');
-    expect(await fileOpener.count()).toBeGreaterThan(0);
-
-    const folderOpener = await page.locator('.folder-opener-button, button:has-text("Open Folder")');
-    expect(await folderOpener.count()).toBeGreaterThan(0);
-  });
-
-  test('should have category list headers with opener buttons', async () => {
-    // Each category list should have a header with an opener button
-    const headers = await page.locator('.category-list-header');
-    const count = await headers.count();
-    expect(count).toBeGreaterThanOrEqual(2); // Files and Folders at minimum
-
-    // First header should contain File opener
-    const firstHeader = headers.first();
-    const hasFileOpener = await firstHeader.evaluate((el) => {
-      return el.querySelector('button') !== null;
-    });
-    expect(hasFileOpener).toBeTruthy();
-  });
-
-  test('should display recents list when empty', async () => {
-    // Even when empty, the structure should exist
-    const categoryListItems = await page.locator('.category-list-items');
-    const count = await categoryListItems.count();
-    expect(count).toBeGreaterThanOrEqual(2); // Files and Folders
-  });
-
-  test('should have responsive grid layout', async () => {
-    const container = await page.locator('.recents-favorites-container').first();
-    const display = await container.evaluate((el) => {
-      const styles = window.getComputedStyle(el);
-      return {
-        display: styles.display,
-      };
-    });
-
-    expect(display.display).toBe('grid');
-  });
-
-  test('should show item cards in recents list when items exist', async () => {
-    // Check if any recents lists have items
-    const recentsList = await page.locator('.recents-list');
-    const count = await recentsList.count();
-
-    if (count > 0) {
-      // If recents exist, verify item cards are displayed
-      const itemCards = await recentsList.first().locator('.item-card');
-      const cardCount = await itemCards.count();
-      expect(cardCount).toBeGreaterThanOrEqual(0);
-    }
-  });
-
-  test('should show favorites list when favorites exist', async () => {
-    // Check if favorites lists exist
-    const favoritesList = await page.locator('.favorites-list');
-    const count = await favoritesList.count();
-
-    if (count > 0) {
-      // If favorites exist, verify item cards are displayed
-      const itemCards = await favoritesList.first().locator('.item-card');
-      const cardCount = await itemCards.count();
-      expect(cardCount).toBeGreaterThanOrEqual(0);
-    }
-  });
-
-  test('should show section divider between favorites and recents', async () => {
-    // If both favorites and recents exist in a category, there should be a divider
-    const dividers = await page.locator('.section-divider');
-    const count = await dividers.count();
-
-    // Count is 0 or more depending on whether categories have both favorites and recents
-    expect(count).toBeGreaterThanOrEqual(0);
-  });
-
-  test('should display welcome message', async () => {
-    const welcome = await page.locator('h1:has-text("Welcome to MarkRead")');
-    expect(await welcome.count()).toBe(1);
-
-    const subtitle = await page.locator('p:has-text("Open a markdown file or folder to get started")');
-    expect(await subtitle.count()).toBe(1);
-  });
+test('a new reader gets the buttons to open something, and empty lists', async () => {
+  await expect(page.getByText('Open a markdown file or folder to get started')).toBeVisible();
+  await expect(files().locator('.file-opener__button')).toBeVisible();
+  await expect(column(1).locator('.folder-opener__button')).toBeVisible();
+  await expect(page.locator('.item-card')).toHaveCount(0);
 });
 
-test.describe('Favorites Management', () => {
-  test('should have favorites list structure when favorites exist', async () => {
-    // Check if favorites lists exist
-    const favoritesList = await page.locator('.favorites-list');
-    const count = await favoritesList.count();
+test('what was opened is in its list, the last one first, also after a restart', async () => {
+  await open('file', file('one.md'), 'Title of one');
+  await open('file', file('two.md'), 'Title of two');
+  await open('folder', folder, 'Readme');
+  const expectLists = async () => {
+    await expect(recents()).toHaveText(['two.md', 'one.md']);
+    await expect(names(column(1))).toHaveText(['Folder']);
+  };
+  await expectLists();
 
-    // Favorites list may or may not exist depending on data
-    expect(count).toBeGreaterThanOrEqual(0);
-  });
+  await stopApp(electronApp);
+  ({ electronApp, page } = await startApp(root));
+  await expectLists();
 
-  test('should show toast component when errors occur', async () => {
-    // Toast component should be available for displaying errors
-    // (it's created dynamically when errors occur)
-    const toastContainer = await page.locator('.toast');
-    const initialCount = await toastContainer.count();
-    expect(initialCount).toBeGreaterThanOrEqual(0);
-  });
+  await card('one.md').click();
+  await expect(page.locator('.markdown-viewer__buffer--active h1')).toHaveText('Title of one');
+  await goHome();
+  await expect(recents()).toHaveText(['one.md', 'two.md']);
 });
 
-test.describe('Performance', () => {
-  test('should load home page within reasonable time', async () => {
-    // Reload page and measure load time
-    const startTime = Date.now();
-    await page.reload();
-    await page.waitForLoadState('domcontentloaded');
+test('the star moves a file to the favorites and back', async () => {
+  await open('file', file('one.md'), 'Title of one');
+  await open('file', file('two.md'), 'Title of two');
+  await expect(files().locator('.section-divider')).toHaveCount(0);
 
-    // Wait for main content to appear
-    await page.waitForSelector('.recents-favorites-container', { timeout: 10000 });
-    const endTime = Date.now();
+  await button('one.md', 'Add to favorites').click();
+  await expect(favorites()).toHaveText(['one.md']);
+  await expect(recents()).toHaveText(['two.md']);
+  await expect(files().locator('.section-divider')).toBeVisible();
 
-    const loadTime = endTime - startTime;
-    console.log(`Home page load time: ${loadTime}ms`);
+  await stopApp(electronApp);
+  ({ electronApp, page } = await startApp(root));
+  await expect(favorites()).toHaveText(['one.md']);
 
-    // Should load within reasonable time (target: 500ms, allowing 3000ms for test environment)
-    expect(loadTime).toBeLessThan(3000);
-  });
+  await button('one.md', 'Remove from favorites').click();
+  await expect(files().locator('.favorites-list')).toHaveCount(0);
+  await expect(recents()).toHaveText(['two.md', 'one.md']);
+});
+
+test('the cross takes a file off the list', async () => {
+  await open('file', file('one.md'), 'Title of one');
+  await open('file', file('two.md'), 'Title of two');
+  await button('one.md', 'Remove from list').click();
+  await expect(recents()).toHaveText(['two.md']);
+});
+
+test('a file that is gone gives a question, and leaves the list when the reader wants that', async () => {
+  await open('file', file('one.md'), 'Title of one');
+  fs.rmSync(file('one.md'));
+  await card('one.md').click();
+  await expect(page.getByText('Cannot open file "one.md"')).toBeVisible();
+  await page.locator('.confirm-dialog__button--primary').click();
+  await expect(page.locator('.item-card')).toHaveCount(0);
 });

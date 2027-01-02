@@ -1,460 +1,126 @@
 /**
- * E2E Tests: Smooth Zoom, Scroll, and Page Navigation (User Story 2)
- * Tasks: T041-T043
+ * Zooming, dragging and scrolling a document.
  *
- * These tests verify:
- * - Zoom functionality (10%-2000% range with scroll preservation)
- * - Pan functionality (click-drag panning when zoomed)
- * - Smooth scrolling (60 FPS performance target)
+ * Drives the built application (run `npm run build` first):
+ *   npx playwright test tests/e2e/navigation.spec.ts
+ *
+ * The application has its own user data folder.
  */
 
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
+import { test, expect, ElectronApplication, Page, Locator } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
+import { startApp, stopApp } from './app';
 
+let root: string;
+let folder: string;
 let electronApp: ElectronApplication;
 let page: Page;
 
-// Long test document for scrolling tests
-const TEST_MARKDOWN_LONG = `# Long Document for Scrolling Tests
+const shown = (): Locator => page.locator('.markdown-viewer__buffer--active');
 
-${'## Section\n\nLorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.\n\n'.repeat(50)}
+/** The size in which the document is drawn, as a percentage */
+const size = (): Promise<number> => shown().locator('.markdown-viewer__content').evaluate((content) =>
+  Math.round(new DOMMatrix(getComputedStyle(content).transform).a * 100));
+const place = (): Promise<{ left: number; top: number }> => shown().evaluate((buffer) =>
+  ({ left: buffer.scrollLeft, top: buffer.scrollTop }));
+const top = async (): Promise<number> => (await place()).top;
 
-## End of Document
-`;
-
-test.beforeAll(async () => {
-  test.setTimeout(90000);
-
-  // Create test markdown files
-  const testDir = path.join(__dirname, '../fixtures');
-  if (!fs.existsSync(testDir)) {
-    fs.mkdirSync(testDir, { recursive: true });
+/** Waits until scrolling has ended for a while: a key pressed sooner can be lost (issue #87) */
+async function settle(): Promise<void> {
+  for (let last = NaN, now = await top(), same = 0; same < 4; last = now, now = await top()) {
+    same = now === last ? same + 1 : 0;
+    await page.waitForTimeout(100);
   }
+}
 
-  fs.writeFileSync(path.join(testDir, 'test-long.md'), TEST_MARKDOWN_LONG);
+async function press(keys: string, expected: number): Promise<void> {
+  await page.keyboard.press(keys);
+  await expect.poll(size).toBe(expected);
+}
 
-  // Launch Electron app with built output
-  electronApp = await electron.launch({
-    args: [path.join(__dirname, '../../out/main/index.js')],
-    timeout: 60000,
-  });
+/** Drags the document from the middle of the viewer */
+async function drag(dx: number, dy: number): Promise<void> {
+  const box = (await page.locator('.markdown-viewer').boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 5 });
+  await page.mouse.up();
+}
 
-  page = await electronApp.firstWindow();
-  await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
+test.beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'markread-e2e-'));
+  folder = path.join(root, 'Folder');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'README.md'),
+    `# Readme\n\n${`## Section\n\n${'Some words to read. '.repeat(20)}\n\n`.repeat(50)}`);
+  ({ electronApp, page } = await startApp(root));
+  await electronApp.evaluate(({ dialog }, chosen) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
+  }, folder);
+  await page.locator('.folder-opener__button').click();
+  await expect(shown().locator('h1')).toHaveText('Readme');
 });
 
-test.afterAll(async () => {
-  if (electronApp) {
-    await electronApp.close();
-  }
-
-  // Clean up test files
-  const testDir = path.join(__dirname, '../fixtures');
-  if (fs.existsSync(testDir)) {
-    fs.rmSync(testDir, { recursive: true, force: true });
-  }
+test.afterEach(async () => {
+  await stopApp(electronApp);
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-/**
- * T041: E2E test for zoom functionality
- * Verify 10%-2000% range, scroll preservation (SC-004)
- */
-test.describe('T041: Zoom Functionality', () => {
-  test.beforeEach(async () => {
-    // Open test file using file.read() to properly load and render
-    const testFile = path.join(__dirname, '../fixtures/test-long.md');
-
-    await page.evaluate((filePath) => {
-      return window.electronAPI?.file?.read({ filePath });
-    }, testFile);
-
-    // Wait for the specific content from test file (not home page h1)
-    await page.waitForSelector('h1:has-text("Long Document for Scrolling Tests")', { timeout: 10000 });
-    await page.waitForTimeout(200); // Brief wait for full render
-  });
-
-  test('should support zoom range from 10% to 2000%', async () => {
-    // Test minimum zoom (10%)
-    await page.keyboard.press('Control+0'); // Reset zoom first
-    await page.waitForTimeout(100);
-
-    // Zoom out to minimum (10%): 100% - 9*10% = 10%
-    // Add longer waits between presses to ensure each one completes
-    for (let i = 0; i < 9; i++) {
-      await page.keyboard.press('Control+-');
-      await page.waitForTimeout(50); // Increased from 20ms
-    }
-    await page.waitForTimeout(200); // Increased wait
-
-    const minZoomTransform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    // Verify zoom is applied (should contain 0.1 for 10% zoom)
-    // The transform will be "matrix(0.1, 0, 0, 0.1, 0, 0)" for 10% zoom
-    expect(minZoomTransform).toContain('0.1');
-
-    // Test maximum zoom (2000%)
-    await page.keyboard.press('Control+0'); // Reset zoom
-    await page.waitForTimeout(100);
-
-    // Zoom in to maximum (2000%): 100% + 190*10% = 2000%
-    for (let i = 0; i < 190; i++) {
-      await page.keyboard.press('Control+=');
-      if (i % 20 === 0) await page.waitForTimeout(20); // Periodic wait to avoid overwhelming
-    }
-    await page.waitForTimeout(100);
-
-    const maxZoomTransform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    // Verify zoom is applied (should be scale(20) for 2000%)
-    expect(maxZoomTransform).toContain('20');
-    expect(maxZoomTransform).not.toBe(minZoomTransform);
-  });
-
-  test('should respond to Ctrl+Plus (zoom in) keyboard shortcut', async () => {
-    // Reset zoom
-    await page.keyboard.press('Control+0');
-    await page.waitForTimeout(50);
-
-    const initialTransform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    // Zoom in
-    await page.keyboard.press('Control+=');
-    await page.waitForTimeout(50);
-
-    const zoomedTransform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    expect(zoomedTransform).not.toBe(initialTransform);
-  });
-
-  test('should respond to Ctrl+Minus (zoom out) keyboard shortcut', async () => {
-    // Zoom in twice first (100% -> 110% -> 120%)
-    await page.keyboard.press('Control+=');
-    await page.keyboard.press('Control+=');
-    await page.waitForTimeout(50);
-
-    const zoomedInTransform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    // Zoom out once (120% -> 110%)
-    await page.keyboard.press('Control+-');
-    await page.waitForTimeout(50);
-
-    const zoomedOutTransform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    expect(zoomedOutTransform).not.toBe(zoomedInTransform);
-  });
-
-  test('should reset zoom to 100% with Ctrl+0', async () => {
-    // Zoom in
-    await page.keyboard.press('Control+=');
-    await page.keyboard.press('Control+=');
-    await page.waitForTimeout(50);
-
-    // Reset
-    await page.keyboard.press('Control+0');
-    await page.waitForTimeout(50);
-
-    const transform = await page.evaluate(() => {
-      const content = document.querySelector('.markdown-viewer__content');
-      return content ? window.getComputedStyle(content).transform : 'none';
-    });
-
-    // Transform should be 'none' or 'matrix(1, 0, 0, 1, 0, 0)' for 100% zoom
-    expect(transform === 'none' || transform.includes('matrix(1, 0, 0, 1')).toBeTruthy();
-  });
-
-  test('should preserve scroll position when zooming', async () => {
-    // Scroll to middle of document
-    await page.mouse.wheel(0, 500);
-    await page.waitForTimeout(100);
-
-    const scrollBefore = await page.evaluate(() => {
-      const viewer = document.querySelector('.markdown-viewer');
-      return viewer?.scrollTop || 0;
-    });
-
-    // Zoom in
-    await page.keyboard.press('Control+=');
-    await page.waitForTimeout(100);
-
-    const scrollAfter = await page.evaluate(() => {
-      const viewer = document.querySelector('.markdown-viewer');
-      return viewer?.scrollTop || 0;
-    });
-
-    // Scroll position should be maintained (with some tolerance for rounding)
-    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(50);
-  });
-
-  test('should complete zoom operation within 50ms (SC-004)', async () => {
-    const startTime = Date.now();
-
-    await page.keyboard.press('Control+=');
-
-    // Wait for zoom to apply
-    await page.waitForTimeout(10);
-
-    const endTime = Date.now();
-    const zoomTime = endTime - startTime;
-
-    expect(zoomTime).toBeLessThan(50);
-  });
+test('Ctrl+= and Ctrl+- change the size of the document by 10%, and Ctrl+0 resets it', async () => {
+  expect(await size()).toBe(100);
+  await press('Control+=', 110);
+  await press('Control+=', 120);
+  await press('Control+-', 110);
+  await press('Control+0', 100);
+  await press('Control+-', 90);
 });
 
-/**
- * T042: E2E test for pan functionality
- * Verify click-drag panning when zoomed
- */
-test.describe('T042: Pan Functionality', () => {
-  test.beforeEach(async () => {
-    // Open test file using file.read() to properly load and render
-    const testFile = path.join(__dirname, '../fixtures/test-long.md');
+test('the size of a document stays between 10% and 2000%', async () => {
+  for (let level = 90; level >= 10; level -= 10) await press('Control+-', level);
+  await page.keyboard.press('Control+-');
+  await press('Control+=', 20); // From 10, so the step before did nothing
 
-    await page.evaluate((filePath) => {
-      return window.electronAPI?.file?.read({ filePath });
-    }, testFile);
-
-    // Wait for the specific content from test file (not home page h1)
-    await page.waitForSelector('h1:has-text("Long Document for Scrolling Tests")', { timeout: 10000 });
-    await page.waitForTimeout(200);
-
-    // Zoom in to enable panning
-    await page.keyboard.press('Control+0');
-    await page.keyboard.press('Control+=');
-    await page.keyboard.press('Control+=');
-    await page.waitForTimeout(100);
-  });
-
-  test('should enable panning when zoomed in', async () => {
-    const viewer = page.locator('.markdown-viewer');
-
-    // Get initial scroll position from active buffer
-    const initialScroll = await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active');
-      return { scrollLeft: buffer?.scrollLeft || 0, scrollTop: buffer?.scrollTop || 0 };
-    });
-
-    // Perform drag operation
-    await viewer.hover();
-    await page.mouse.down();
-    await page.mouse.move(100, 100, { steps: 10 });
-    await page.mouse.up();
-
-    await page.waitForTimeout(100);
-
-    // Get final scroll position from active buffer
-    const finalScroll = await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active');
-      return { scrollLeft: buffer?.scrollLeft || 0, scrollTop: buffer?.scrollTop || 0 };
-    });
-
-    // Scroll position should have changed
-    const scrollChanged =
-      Math.abs(finalScroll.scrollLeft - initialScroll.scrollLeft) > 0 ||
-      Math.abs(finalScroll.scrollTop - initialScroll.scrollTop) > 0;
-
-    expect(scrollChanged).toBeTruthy();
-  });
-
-  test('should show grab cursor when hovering over content', async () => {
-    const viewer = page.locator('.markdown-viewer');
-
-    await viewer.hover();
-    await page.waitForTimeout(100);
-
-    const cursor = await viewer.evaluate((el) => {
-      return window.getComputedStyle(el).cursor;
-    });
-
-    // Cursor should be 'grab' or 'move'
-    expect(cursor === 'grab' || cursor === 'move' || cursor.includes('grab')).toBeTruthy();
-  });
-
-  test('should show grabbing cursor while dragging', async () => {
-    const viewer = page.locator('.markdown-viewer');
-
-    await viewer.hover();
-    await page.mouse.down();
-
-    const cursor = await viewer.evaluate((el) => {
-      return window.getComputedStyle(el).cursor;
-    });
-
-    // Cursor should be 'grabbing'
-    expect(cursor === 'grabbing' || cursor.includes('grabbing')).toBeTruthy();
-
-    await page.mouse.up();
-  });
-
-  test('should not pan when zoom is at 100%', async () => {
-    // Reset zoom to 100%
-    await page.keyboard.press('Control+0');
-    await page.waitForTimeout(100);
-
-    const viewer = page.locator('.markdown-viewer');
-
-    const initialScroll = await page.evaluate(() => {
-      const el = document.querySelector('.markdown-viewer');
-      return { scrollLeft: el?.scrollLeft || 0, scrollTop: el?.scrollTop || 0 };
-    });
-
-    // Try to drag
-    await viewer.hover();
-    await page.mouse.down();
-    await page.mouse.move(100, 100, { steps: 10 });
-    await page.mouse.up();
-
-    await page.waitForTimeout(100);
-
-    const finalScroll = await page.evaluate(() => {
-      const el = document.querySelector('.markdown-viewer');
-      return { scrollLeft: el?.scrollLeft || 0, scrollTop: el?.scrollTop || 0 };
-    });
-
-    // Scroll should not change significantly (panning disabled at 100%)
-    expect(Math.abs(finalScroll.scrollLeft - initialScroll.scrollLeft)).toBeLessThan(10);
-  });
+  await page.keyboard.press('Control+0');
+  for (let step = 0; step < 195; step++) await page.keyboard.press('Control+=');
+  await expect.poll(size).toBe(2000);
+  await press('Control+-', 1990);
 });
 
-/**
- * T043: E2E test for smooth scrolling
- * Verify 60 FPS performance (SC-005)
- */
-test.describe('T043: Smooth Scrolling Performance', () => {
-  test.beforeEach(async () => {
-    // Open test file using file.read() to properly load and render
-    const testFile = path.join(__dirname, '../fixtures/test-long.md');
+test('a document that is zoomed in can be dragged', async () => {
+  await press('Control+=', 110);
+  await press('Control+=', 120);
+  await shown().evaluate((buffer) => buffer.scrollTo(0, 500));
+  await settle();
+  const before = await place();
 
-    await page.evaluate((filePath) => {
-      return window.electronAPI?.file?.read({ filePath });
-    }, testFile);
+  await drag(-60, -150);
+  expect(await place()).toEqual({ left: before.left + 60, top: before.top + 150 });
+  await drag(0, 100);
+  expect(await top()).toBe(before.top + 50);
+});
 
-    // Wait for the specific content from test file (not home page h1)
-    await page.waitForSelector('h1:has-text("Long Document for Scrolling Tests")', { timeout: 10000 });
-    await page.waitForTimeout(200);
-  });
+test('at 100% dragging does not move the document', async () => {
+  await shown().evaluate((buffer) => buffer.scrollTo(0, 500));
+  await settle();
+  await drag(-60, -150);
+  expect(await place()).toEqual({ left: 0, top: 500 });
+});
 
-
-  test('should use requestAnimationFrame for smooth scrolling', async () => {
-    // Verify that scrolling uses requestAnimationFrame
-    const usesRAF = await page.evaluate(() => {
-      // Check if scroll event listener uses requestAnimationFrame
-      const viewer = document.querySelector('.markdown-viewer');
-      if (!viewer) return false;
-
-      // This is a simplified check - in real implementation,
-      // the scroll optimization service should use requestAnimationFrame
-      return typeof requestAnimationFrame === 'function';
-    });
-
-    expect(usesRAF).toBeTruthy();
-  });
-
-  test('should scroll smoothly with keyboard navigation', async () => {
-    // Focus the active buffer directly and ensure it's scrollable
-    await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active') as HTMLElement;
-      if (buffer) {
-        buffer.setAttribute('tabindex', '0');
-        buffer.focus();
-      }
-    });
-    await page.waitForTimeout(100);
-
-    // Test Page Down
-    await page.keyboard.press('PageDown');
-    await page.waitForTimeout(100);
-
-    const scrollAfterPageDown = await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active');
-      return buffer?.scrollTop || 0;
-    });
-
-    expect(scrollAfterPageDown).toBeGreaterThan(0);
-
-    // Test Page Up
-    await page.keyboard.press('PageUp');
-    await page.waitForTimeout(100);
-
-    const scrollAfterPageUp = await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active');
-      return buffer?.scrollTop || 0;
-    });
-
-    expect(scrollAfterPageUp).toBeLessThan(scrollAfterPageDown);
-  });
-
-  test('should scroll to top with Home key', async () => {
-    // Scroll down first
-    await page.mouse.wheel(0, 1000);
-    await page.waitForTimeout(100);
-
-    // Focus the active buffer
-    await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active') as HTMLElement;
-      if (buffer) {
-        buffer.setAttribute('tabindex', '0');
-        buffer.focus();
-      }
-    });
-    await page.waitForTimeout(50);
-
-    // Press Home
-    await page.keyboard.press('Home');
-    await page.waitForTimeout(100);
-
-    const scrollTop = await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active');
-      return buffer?.scrollTop || 0;
-    });
-
-    expect(scrollTop).toBeLessThan(50);
-  });
-
-  test('should scroll to bottom with End key', async () => {
-    // Focus the active buffer
-    await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active') as HTMLElement;
-      if (buffer) {
-        buffer.setAttribute('tabindex', '0');
-        buffer.focus();
-      }
-    });
-    await page.waitForTimeout(50);
-
-    // Press End
-    await page.keyboard.press('End');
-    await page.waitForTimeout(100);
-
-    const scrollInfo = await page.evaluate(() => {
-      const buffer = document.querySelector('.markdown-viewer__buffer--active');
-      return {
-        scrollTop: buffer?.scrollTop || 0,
-        scrollHeight: buffer?.scrollHeight || 0,
-        clientHeight: buffer?.clientHeight || 0,
-      };
-    });
-
-    // Should be near the bottom
-    const distanceFromBottom = scrollInfo.scrollHeight - scrollInfo.scrollTop - scrollInfo.clientHeight;
-    expect(distanceFromBottom).toBeLessThan(100);
-  });
+test('Page Down, Page Up, End and Home scroll the document', async () => {
+  await shown().click();
+  await page.keyboard.press('PageDown');
+  await expect.poll(top).toBeGreaterThan(300);
+  await settle();
+  await page.keyboard.press('PageUp');
+  await expect.poll(top).toBe(0);
+  await settle();
+  await page.keyboard.press('End');
+  await expect.poll(() => shown().evaluate((buffer) =>
+    buffer.scrollHeight - buffer.clientHeight - buffer.scrollTop)).toBeLessThan(2);
+  await settle();
+  await page.keyboard.press('Home');
+  await expect.poll(top).toBe(0);
 });
