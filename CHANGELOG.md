@@ -11,9 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bookmarks
 - Split screen and multiple windows
 
+## [0.10.3] - 2027-01-02
+
 ### Fixed
 - Files and folders whose names differ only in upper and lower case, as a WSL share can have, each get their own tab and text. MarkRead treated them as one.
 - Saving an image with a very long address proposes a shorter name, and the links in the tab of a drawing always fit the picture that is shown.
+- **Retry** reads a file again that could not be read, for example on a network drive that was away for a moment. It did nothing.
+- **Copied as PNG** shows only when the picture is on the clipboard. When Windows refuses it, MarkRead says that copying failed.
+- In the PDF of a folder, a link leads to the file with exactly that name, also when another name differs only in upper and lower case.
 
 ## [0.10.2] - 2027-01-02
 
